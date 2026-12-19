@@ -3,7 +3,8 @@
 Design agreed with the user on 2026-12-19. Nothing in here has been run yet except where a section
 says so. The user sanctioned the **core** of the run list at the end on 2026-12-19 (A, B, C, D, E1,
 G); the extras (agent-searched prompts, LoRA extras, locus rerun and combinations) are not
-sanctioned, and neither is sharing GPUs with other people's jobs. The public repo for this work is `pungyman/reading-vs-reasoning` (renamed
+sanctioned. Sharing the cards with other people's jobs was okayed the same day ("you can share"),
+which in practice means 3B work fits beside them and 7B work waits. The public repo for this work is `pungyman/reading-vs-reasoning` (renamed
 from `pungyman/lrd` the same day).
 
 ## Objective and motivation
@@ -66,6 +67,37 @@ searching prompts". `e11_run_agent.py` has no prompt-only mode yet; it must be b
 and the unedited Qwen solves that. Because held-out and MGSM are parallel, the English originals
 give the true ceiling (about 89%); the back-translation shows how much of the gap is the dataset's
 own translation noise, which no reading fix can recover.
+
+**Hand-written prompts on 3B, measured (2026-12-19).** Unedited Qwen2.5-3B, accuracy in any answer
+language, held-out / MGSM, each the mean of three eval seeds over 250 problems. The `native` column
+is the frozen reference (`frozen-vllm`), the others are under
+`results/E11/Qwen2.5-3B-Instruct/prompt_baselines/`; the two Bengali English-prompt cells are the
+November shards re-scored with `e11-v2` (`E11_status.md`), not rerun. English is 0.908 / 0.828 on
+the same problems for Bengali, Swahili and MGSM; Telugu's held-out set is a different 250 problems
+(Sarvam's), so for that one cell the English figure is a reference, not a pair.
+
+| 3B | `native` | `zero_shot` | `glossary` | `instruct_en` | `exemplars_en` | `translate_en` |
+|---|---|---|---|---|---|---|
+| Bengali | 0.485 / 0.339 | 0.419 / 0.316 | 0.484 / 0.357 | 0.623 / 0.508 | 0.635 / 0.488 | 0.680 / 0.559 |
+| Telugu | 0.108 / 0.097 | 0.089 / 0.065 | 0.132 / 0.101 | 0.189 / 0.188 | 0.177 / 0.149 | 0.248 / 0.199 |
+| Swahili | 0.140 / 0.085 | 0.103 / 0.056 | 0.153 / 0.097 | 0.188 / 0.112 | 0.189 / 0.109 | 0.231 / 0.144 |
+
+Three things to read off it, none of them tested for significance yet (the paired McNemar against
+the frozen shards is owed). The order of the prompts is the same in all three languages:
+translate-then-solve is best, the two English-reasoning prompts sit together below it, the glossary
+is within two and a half points of the native prompt, and removing the worked examples costs two
+to seven.
+Every prompt that helps does so by moving the answer out of the language: the three English
+prompts answer in the question's language on under 3% of problems (8% for Swahili
+`exemplars_en`), so they serve R and do nothing for N, and the only N-preserving prompt, the
+glossary, buys almost nothing (it also leaks: 15–21% of Swahili glossary answers are not in
+Swahili). And the size of what prompting recovers differs sharply by language: Bengali goes from
+0.49 to 0.68 against an English 0.91, closing nearly half the gap, while Telugu and Swahili stop
+at 0.25 and 0.23, closing under a fifth. That is the split the write-up is about — for Bengali much
+of the gap is reasoning in the language, for Telugu and Swahili most of it survives being told to
+reason in English, which leaves reading. One caution on the Telugu native column: its answers
+average 1,055 tokens and 9–11% hit the cap, so a little of its deficit is length rather than
+error; the English-prompt rows are under 1.2%.
 
 ## Method 3 — LoRA with read and write adapters (PAD, redesigned)
 
