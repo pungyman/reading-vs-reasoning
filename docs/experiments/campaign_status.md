@@ -23,9 +23,9 @@ State on 2026-12-21. Built and gated: the gated-adapter trainer, the vLLM fast p
 (3B, random and trained read adapters). Measured: the 3B hand-written prompt grid in all three
 languages, the 3B coverage counts, and the 3B Telugu read-adapter pilot (0.10 to 0.40–0.52 on the
 check questions, in English; lowest check loss is not the most accurate checkpoint, so selection is
-on check accuracy). **Waiting on the user:** write adapters for 3B Telugu and Swahili have an own
-native solution for only 154 and 118 of 512 questions; no write adapter is trained until they
-choose between training on that, sampling more, or loosening the own-solutions rule.
+on check accuracy). **Decided:** write adapters for 3B Telugu and Swahili had an own
+native solution for only 154 and 118 of 512 questions after 8 samples each; the user chose on 2026-12-21: **take more samples per question** (`e12_lora_data.py --top-up 64`,
+E12 doc), for every cell. No write adapter is trained until the top-ups are in and read.
 
 **Running since 2026-12-21 12:30 UTC**, after the other user's jobs moved off two cards (they
 hold GPUs 1 and 2; the box was unreachable for some hours before that and came back by itself).
@@ -41,9 +41,11 @@ once the card is fixed**), and we have one usable card, GPU 3. Queued and waitin
 They start by themselves when the GPU 3 chains below finish and their hold lapses.
 GPU 3 runs two chains of ours outside the queue (`logs/e11/e12_gpu3_chain{A,B}.sh`, progress in
 `repo/logs/e11/e12_gpu3_chain.log`): A is the 7B own-solutions data for bn/te/sw, the 7B gate of the
-fast adapter path, and the 7B hand-written prompt grid; B is a fourth 3B Telugu pilot run at lr
-4e-4 with its check scores, then the 7B Bengali read pilot at 1e-4 / 2e-4 / 4e-4. The queue has
-`hold` entries on GPUs 1, 2 and 3 (the other user's two pids and our wrapper's), so it starts
+fast adapter path, and the 7B hand-written prompt grid; B2 (`e12_gpu3_chainB2.sh`, which replaced
+chain B an hour in so the top-ups come first) waits for the fourth 3B Telugu pilot run at lr 4e-4,
+scores it, runs the 3B top-ups (te, sw, bn), then the 7B Bengali read pilot at 2e-4 / 1e-4 / 4e-4,
+then the 7B top-ups once chain A is done. The queue has `hold` entries on GPUs 1, 2 and 3 (the
+other user's two pids, our wrapper's and chain B2's), so it starts
 nothing there until those processes exit; the queue itself cannot see other people's jobs, so if
 they move cards again a queued job can land beside one and fail.
 

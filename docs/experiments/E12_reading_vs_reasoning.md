@@ -236,6 +236,21 @@ almost nothing, passing 23 of 408 and 40 of 451. That is the low-coverage case t
 bring back before training any write adapter, and it is selection as well as size: the questions
 with a native solution are the ones the model already handles in the language.
 
+**Decision (user, 2026-12-21): take more samples per question.** The own-solutions rule stays; what
+changes is how hard we look for an own native solution. `e12_lora_data.py --top-up 64` draws
+native samples 8 to 63 in doubling stages (16, 32, 64), only for questions that still have none,
+and stops for a question at the first stage where one survives. A sample's seed depends only on
+the question and its index, so the top-up gives what a first pass at the larger k would have kept
+for those questions. It applies to every model and language, train and check alike; the first
+pass is kept as `solutions.k8.jsonl` and `coverage.json` records the coverage reached at each
+stage. Two things to carry into the write-up. A question first solved at the fiftieth attempt is
+one the model gets right about 2% of the time, so its kept solution is more likely than the
+others to be right by luck; the filter (correct, complete, in the language, not looping) does not
+check the reasoning. And the selection problem shrinks but does not vanish: questions the model
+never solves natively in 64 tries still have no target unless the fallback translation passed.
+In the first pass the unsolved Telugu questions had many near neighbours (53 questions solved
+once in 8, 27 twice), which is why a large gain is expected; the staged counts will say.
+
 **Pilot, 3B Telugu read adapter (2026-12-19).** Three learning rates, seed 0, the fixed recipe (five
 epochs, 370 updates, a checkpoint every half epoch), each about 88 minutes at a peak of 8.2 GB
 beside another job; all three ran to the end. Every checkpoint was then generated from on the 128
