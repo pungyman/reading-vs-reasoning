@@ -2,6 +2,7 @@
 
     python scripts/e12_lora_data.py --model Qwen/Qwen2.5-3B-Instruct --lang te
     python scripts/e12_lora_data.py --model ... --lang bn --panel-from results/E11/<tag>/3b-bn-R-b50-opus-s0
+    python scripts/e12_lora_data.py --model ... --lang te --top-up 64     # more native samples where none survived
 
 Design: docs/experiments/E12_reading_vs_reasoning.md, *Method 3*. The rule is that an adapter may
 learn the language but never the maths, so nothing here is a human solution: for each practice
@@ -27,6 +28,15 @@ Writes results/E12/<model_tag>/<lang>/solutions.jsonl (one row per question, wit
 and their token ids) and coverage.json. **Read the coverage before training a write adapter**: a
 cell where few questions have an own native solution would train mostly on fallback translations
 written by a model that is weak in the language (E12 doc: that goes back to the user first).
+
+`--top-up K` (the user's answer to low coverage, 2026-12-21: take more samples per question). It
+reads the existing solutions.jsonl and, only for questions that still have no own native solution,
+draws native samples number k_native .. K-1 in doubling stages (8 -> 16 -> 32 -> 64), stopping for
+a question as soon as one survives. Sample j of a question has the same seed whatever run draws
+it, so the result is what a first pass with a larger k would have kept for those questions; the
+other questions keep their first-pass samples. Nothing else changes: English solutions and the
+fallback translations are left as they are. The first-pass file is kept as solutions.k<k>.jsonl,
+each row records `native_drawn`, and coverage.json gains the coverage reached at each stage.
 """
 from __future__ import annotations
 
@@ -81,6 +91,95 @@ def seed_for(*parts) -> int:
     return zlib.crc32(":".join(str(x) for x in ("e12",) + parts).encode()) & 0x7FFFFFFF
 
 
+def judge(g: dict, lang: str, gold, question: str, max_tokens: int, native: bool, eos: set) -> tuple[str, dict | None]:
+    """One sample -> (why it was kept or dropped, the kept entry or None). Kept means correct (and in
+    the question's language when `native`), finished and not looping."""
+    r = score_item(g["text"], g["token_ids"], lang=lang, gold=gold, max_tokens=max_tokens, question=question)
+    if not (r["native_correct"] if native else r["correct"]):
+        return ("wrong" if not r["correct"] else "not in the language"), None
+    if g["finish_reason"] != "stop" or r["truncated"]:
+        return "cut off", None
+    if r["loop"]:
+        return "looping", None
+    return "kept", {"text": g["text"], "ids": [x for x in g["token_ids"] if x not in eos]}
+
+
+def coverage(rows: list[dict]) -> dict:
+    cov = {}
+    for split in ("train", "check"):
+        rs = [r for r in rows if r["split"] == split]
+        cov[split] = {"questions": len(rs),
+                      "with own English solution": sum(bool(r["en"]) for r in rs),
+                      "with own native solution": sum(bool(r["native"]) for r in rs),
+                      "native by fallback translation only": sum(not r["native"] and bool(r.get("native_fallback")) for r in rs),
+                      "no native target at all": sum(not r["native"] and not r.get("native_fallback") for r in rs)}
+    return cov
+
+
+def top_up(a) -> None:
+    """More native samples for the questions that have none yet (module docstring, `--top-up`)."""
+    out = out_dir(a.model, a.lang)
+    meta = json.loads((out / "coverage.json").read_text())
+    if meta["model"] != a.model or meta["lang"] != a.lang:
+        raise SystemExit(f"{out}/coverage.json is for {meta['model']} {meta['lang']}")
+    k0, dec, max_tokens = meta["k_native"], meta["decoding"], meta["max_tokens"]
+    rows = [json.loads(line) for line in (out / "solutions.jsonl").read_text(encoding="utf-8").splitlines() if line]
+    for r in rows:
+        r.setdefault("native_drawn", k0)
+    first = out / f"solutions.k{k0}.jsonl"
+    if not first.exists():       # the first pass, kept as it was
+        first.write_text((out / "solutions.jsonl").read_text(encoding="utf-8"), encoding="utf-8")
+    stages = []
+    k = k0
+    while k < a.top_up:
+        k = min(2 * k, a.top_up)
+        stages.append(k)
+    by_stage = meta.get("native_coverage_by_k") or {
+        str(k0): {sp: sum(bool(r["native"]) for r in rows if r["split"] == sp) for sp in ("train", "check")}}
+    need = [r for r in rows if not r["native"] and r["native_drawn"] < a.top_up]
+    print(f"{a.model.split('/')[-1]} {a.lang}: {len(need)} of {len(rows)} questions have no own native solution; "
+          f"stages {stages}", flush=True)
+    if need:
+        ex_lang = P.mgsm_exemplars(a.lang)
+        prompt = {r["id"]: P.build_prompt(r["question"], a.lang, ex_lang) for r in need}
+        model_dir = resolve_model_dir(a.model)
+        from transformers import AutoTokenizer
+        tok = AutoTokenizer.from_pretrained(model_dir)
+        longest = max(len(tok(p).input_ids) for p in chat_wrap(tok, list(prompt.values())))
+        be = make_backend("vllm", model_dir, max_model_len=max(8192, -(-(longest + max_tokens + 64) // 1024) * 1024),
+                          gpu_memory_utilization=a.gpu_mem, hf_activations=False)
+        eos = {t for t in (tok.eos_token_id, tok.convert_tokens_to_ids("<|im_end|>")) if t is not None}
+        for stage in stages:
+            todo = [r for r in rows if not r["native"] and r["native_drawn"] < stage]
+            jobs = [(r, j) for r in todo for j in range(r["native_drawn"], stage)]
+            if jobs:
+                with Timer() as t:
+                    gens = be.generate([prompt[r["id"]] for r, _ in jobs], max_tokens=max_tokens,
+                                       seeds=[seed_for("native", r["id"], j) for r, j in jobs], **dec)
+                why = Counter()
+                for (r, j), g in zip(jobs, gens):
+                    reason, entry = judge(g, a.lang, r["answer"], r["question"], max_tokens, True, eos)
+                    why[reason] += 1
+                    if entry:
+                        r["native"].append(dict(entry, j=j))
+                for r in todo:
+                    r["native_drawn"] = stage
+                print(f"native, up to {stage} samples: {len(jobs)} samples for {len(todo)} questions in {t.s / 60:.1f} min: "
+                      f"{dict(why)}; newly covered {sum(bool(r['native']) for r in todo)}", flush=True)
+            by_stage[str(stage)] = {sp: sum(bool(r["native"]) for r in rows if r["split"] == sp) for sp in ("train", "check")}
+            tmp = out / "solutions.jsonl.tmp"     # after every stage, so a kill loses one stage at most
+            tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+            tmp.replace(out / "solutions.jsonl")
+            meta.setdefault(f"coverage_at_k{k0}", meta["coverage"])
+            meta.update(coverage=coverage(rows), k_native_max=stage, native_coverage_by_k=by_stage)
+            (out / "coverage.json").write_text(json.dumps(meta, indent=1))
+    print(f"\n{a.model.split('/')[-1]} {a.lang}: own native solution, questions covered by samples drawn (train / check)")
+    for k, c in by_stage.items():
+        print(f"  {k:>3}: {c['train']} / {c['check']}")
+    for split, c in coverage(rows).items():
+        print(f"  {split}: " + "; ".join(f"{k} {v}" for k, v in c.items()))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--model", required=True)
@@ -95,7 +194,11 @@ def main():
     ap.add_argument("--gpu-mem", type=float, default=0.5)
     ap.add_argument("--no-fallback", action="store_true")
     ap.add_argument("--n", type=int, default=None, help="cap questions per split: smoke tests only")
+    ap.add_argument("--top-up", type=int, default=None, metavar="K",
+                    help="after a first pass: up to K native samples for questions that still have no own native solution")
     a = ap.parse_args()
+    if a.top_up:
+        return top_up(a)
 
     lang = a.lang
     practice = P.load("practice", lang)
@@ -138,18 +241,10 @@ def main():
         why = Counter()
         for (i, j), g in zip(jobs, gens):
             q = en_q[i] if score_lang == "en" else by_id[i]["question"]
-            r = score_item(g["text"], g["token_ids"], lang=score_lang, gold=by_id[i]["answer"],
-                           max_tokens=a.max_tokens, question=q)
-            ok = r["native_correct"] if native else r["correct"]
-            if not ok:
-                why["wrong" if not r["correct"] else "not in the language"] += 1
-            elif g["finish_reason"] != "stop" or r["truncated"]:
-                why["cut off"] += 1
-            elif r["loop"]:
-                why["looping"] += 1
-            else:
-                why["kept"] += 1
-                kept[i].append({"text": g["text"], "ids": [x for x in g["token_ids"] if x not in eos]})
+            reason, entry = judge(g, score_lang, by_id[i]["answer"], q, a.max_tokens, native, eos)
+            why[reason] += 1
+            if entry:
+                kept[i].append(entry)
         print(f"{kind}: {len(jobs)} samples in {t.s / 60:.1f} min: {dict(why)}", flush=True)
         return kept
 
