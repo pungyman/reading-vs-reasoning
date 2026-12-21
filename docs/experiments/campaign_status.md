@@ -25,10 +25,19 @@ languages, the 3B coverage counts, and the 3B Telugu read-adapter pilot (0.10 to
 check questions, in English; lowest check loss is not the most accurate checkpoint, so selection is
 on check accuracy). **Waiting on the user:** write adapters for 3B Telugu and Swahili have an own
 native solution for only 154 and 118 of 512 questions; no write adapter is trained until they
-choose between training on that, sampling more, or loosening the own-solutions rule. **Waiting on
-the box:** it stopped answering SSH on 2026-12-21 with the pilot's three-seed check scores still
-unread (`logs/e11/e12_pilot_score_s12.log`); 7B data, the 7B prompt grid, the 7B gate and the eight
-Swahili agent runs need cards the other user's jobs hold. Nothing of ours is running there.
+choose between training on that, sampling more, or loosening the own-solutions rule.
+
+**Running since 2026-12-21 12:30 UTC**, after the other user's jobs moved off two cards (they
+hold GPUs 1 and 2; the box was unreachable for some hours before that and came back by itself).
+GPU 0 is the queue's: `check-3b-sw`, `check-7b-sw`, then the eight Swahili agent runs
+`{3b|7b}-sw-{R|N}-b{50|100}-opus-s0`, one at a time on Vaibhav's seat, each scored when it ends.
+GPU 3 runs two chains of ours outside the queue (`logs/e11/e12_gpu3_chain{A,B}.sh`, progress in
+`repo/logs/e11/e12_gpu3_chain.log`): A is the 7B own-solutions data for bn/te/sw, the 7B gate of the
+fast adapter path, and the 7B hand-written prompt grid; B is a fourth 3B Telugu pilot run at lr
+4e-4 with its check scores, then the 7B Bengali read pilot at 1e-4 / 2e-4 / 4e-4. The queue has
+`hold` entries on GPUs 1, 2 and 3 (the other user's two pids and our wrapper's), so it starts
+nothing there until those processes exit; the queue itself cannot see other people's jobs, so if
+they move cards again a queued job can land beside one and fail.
 
 ## E11 is the live campaign; its state lives in `E11_status.md` (2026-11-16)
 

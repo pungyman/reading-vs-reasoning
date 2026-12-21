@@ -272,12 +272,34 @@ The trainer still writes `adapter.pt` at the lowest loss; with `--keep-all` the 
 afterwards by the scorer.
 
 One eval seed of 128 questions has a standard error of about 0.04, which cannot separate lr 1e-4
-from 2e-4 or one late checkpoint from the next. All thirty checkpoints were therefore scored on
-eval seeds 1 and 2 as well (`logs/e11/e12_pilot_score_s12.log`, finished without error on
-2026-12-20); **those numbers are on the box and not yet in this table**, because the box stopped
-answering SSH before they were read. The learning rate is fixed from the three-seed means, not
-from the table above. The write half of the pilot waits on the coverage decision, and the 7B
-Bengali cell on a free card.
+from 2e-4 or one late checkpoint from the next, so all thirty checkpoints were scored on eval seeds
+1 and 2 as well. Mean check accuracy over the three seeds (384 answers per cell; the untouched
+model is 0.094):
+
+| update (epoch) | lr 5e-5 | lr 1e-4 | lr 2e-4 |
+|---|---|---|---|
+| 37 (0.5) | 0.216 | 0.222 | 0.268 |
+| 74 (1.0) | 0.258 | 0.307 | 0.352 |
+| 111 (1.5) | 0.323 | 0.367 | 0.364 |
+| 148 (2.0) | 0.370 | 0.375 | 0.412 |
+| 185 (2.5) | 0.375 | **0.456** | 0.487 |
+| 222 (3.0) | 0.411 | 0.417 | 0.490 |
+| 259 (3.5) | 0.414 | 0.440 | **0.513** |
+| 296 (4.0) | 0.448 | 0.424 | 0.485 |
+| 333 (4.5) | **0.451** | **0.456** | 0.497 |
+| 370 (5.0) | 0.399 | 0.451 | 0.487 |
+
+Three seeds confirm both readings of the one-seed table. The loss-selected checkpoint scores
+0.411, 0.375 and 0.412 against a best of 0.451, 0.456 and 0.513, so selecting on loss costs four
+to ten points. And the rates are ordered: over the last six checkpoints lr 2e-4 averages 0.493,
+1e-4 0.441 and 5e-5 0.416, with 2e-4 ahead at nine of the ten checkpoints. From epoch 2.5 on, the
+two higher rates are flat within their noise, so the exact checkpoint matters much less than the
+rate.
+
+**The best rate is the top of the grid, so the grid is extended upward before it is frozen.** A
+fourth 3B Telugu run at lr 4e-4 was started on 2026-12-21, and the 7B Bengali half of the pilot
+runs 1e-4 / 2e-4 / 4e-4 rather than the 5e-5 / 1e-4 / 2e-4 written above, since 5e-5 was plainly
+the worst here. The write half of the pilot waits on the coverage decision.
 
 ## Combinations
 
