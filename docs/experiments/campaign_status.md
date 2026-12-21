@@ -29,8 +29,16 @@ choose between training on that, sampling more, or loosening the own-solutions r
 
 **Running since 2026-12-21 12:30 UTC**, after the other user's jobs moved off two cards (they
 hold GPUs 1 and 2; the box was unreachable for some hours before that and came back by itself).
-GPU 0 is the queue's: `check-3b-sw`, `check-7b-sw`, then the eight Swahili agent runs
+**GPU 0 is broken (found 2026-12-21 12:32 UTC).** It reports an uncorrectable memory error with a
+row remap pending (`nvidia-smi -q -i 0`: DRAM Uncorrectable 1, Remapped Rows Pending: Yes), and
+every new program on it dies at start with `CUDA error: uncorrectable ECC error encountered`. Both
+Swahili timing checks died that way. It needs a GPU reset or a reboot by whoever administers the
+box, which is not ours to do while other people's jobs run. Until then the queue holds GPU 0
+(`gpu0-ecc-fault`, pinned to the queue server's own pid, so **remove that entry from `queue.json`
+once the card is fixed**), and we have one usable card, GPU 3. Queued and waiting for it:
+`check-3b-sw`, `check-7b-sw`, then the eight Swahili agent runs
 `{3b|7b}-sw-{R|N}-b{50|100}-opus-s0`, one at a time on Vaibhav's seat, each scored when it ends.
+They start by themselves when the GPU 3 chains below finish and their hold lapses.
 GPU 3 runs two chains of ours outside the queue (`logs/e11/e12_gpu3_chain{A,B}.sh`, progress in
 `repo/logs/e11/e12_gpu3_chain.log`): A is the 7B own-solutions data for bn/te/sw, the 7B gate of the
 fast adapter path, and the 7B hand-written prompt grid; B is a fourth 3B Telugu pilot run at lr
