@@ -34,10 +34,21 @@ Three checks, all of which must hold:
    relative to the end of the prompt" means the same token in both engines, on both sides of both
    boundaries.
 
-The bound on check 2 is a fixed 0.02 unless the precision floor is measured: `hf --dtype float32`
-followed by `noise` compares HF with itself at another precision, per arm, and re-judges an arm
-against 1.5 times that. It is needed when the adapters are strong enough to make the model's
-distributions flat, where rounding alone moves them. The float32 copy of a 3B model takes 15 GB.
+The bound on checks 2 and 3 is a fixed 0.02 unless the rounding floor is measured: a second `hf`
+pass that differs only in arithmetic (`--dtype float32`, or `--attn eager` at the same precision,
+which fits where a float32 copy does not: 30 GB for 7B) followed by `noise --other TAG` compares HF
+with itself, per arm and per probe, and re-judges against 1.5 times that. It is needed whenever an
+adapter makes the model's distributions flat, where rounding alone moves them: a strong random
+read adapter does it on 3B, and the single-token probe does it on 7B, where the probed position
+ends up near-uniform over the vocabulary (top token at 1 to 5%) instead of on one junk token.
+
+Check 3 also has a second reading that assumes no scale, added 2026-12-21 after that 7B run: per
+prompt, is HF with the probe on the same token nearer to vLLM than HF with the probe one token to
+either side, or off? It passes when the same token is nearer on enough prompts for a one-sided
+sign test at p < 0.001 against every alternative. "Three times further" presumes the rounding
+floor sits far below the off-by-one distance; the paired count does not, and a boundary that is
+off by one would make an alternative the nearer one on most prompts. A probe passes on the ratio
+or, failing that, on the paired count; both are printed, and the fixed-bound verdict is kept.
 
 Adapters: pass `--read-adapter/--write-adapter` (adapter.pt from the trainer), or leave them out
 for random ones of the real shape (rank 16, every layer, all seven projections), which perturb
@@ -190,13 +201,29 @@ def phase_vllm(a):
     (out / "vllm.json").write_text(json.dumps(res))
 
 
+def sign_test(same: list[float], other: list[float]) -> tuple[int, int, float]:
+    """Prompts where the same-token reference is nearer, prompts where the alternative is, and the
+    one-sided binomial probability of at least that many 'nearer' under a fair coin (ties dropped)."""
+    near = sum(x < y for x, y in zip(same, other))
+    far = sum(x > y for x, y in zip(same, other))
+    n = near + far
+    p = sum(math.comb(n, k) for k in range(near, n + 1)) / 2 ** n if n else 1.0
+    return near, far, p
+
+
 def phase_hf(a):
     out = Path(a.out)
     res = json.loads((out / "vllm.json").read_text())
     n_suffix = res["n_suffix"]
     from transformers import AutoModelForCausalLM
     dtype = getattr(torch, a.dtype)
-    model = AutoModelForCausalLM.from_pretrained(resolve_model_dir(res["model"]), dtype=dtype).to("cuda").eval()
+    dev = a.device
+    tag = a.dtype + (f"-{a.attn}" if a.attn else "")
+    kw = {"attn_implementation": a.attn} if a.attn else {}
+    model = AutoModelForCausalLM.from_pretrained(resolve_model_dir(res["model"]), dtype=dtype, **kw).to(dev).eval()
+    if a.limit:
+        for x in list(res["arms"].values()) + list(res["probes"].values()):
+            x["rows"] = x["rows"][:a.limit]
     ref: dict[str, list] = {}       # HF's own log-probs on vLLM's top-5 tokens, kept for the `noise` comparison
     gates = {}
     for name in ("read", "write", "probe"):
@@ -211,18 +238,19 @@ def phase_hf(a):
         `masks`: adapter name -> rule(pos, P) giving where it acts; adapters not named are off."""
         Pn = len(row["prompt_ids"])
         seq = row["prompt_ids"] + row["ids"][:-1]
-        ids = torch.tensor([seq], device="cuda")
-        pos = torch.arange(len(seq), device="cuda")[None, :, None]
+        ids = torch.tensor([seq], device=dev)
+        pos = torch.arange(len(seq), device=dev)[None, :, None]
         for name, g in gates.items():
             g.mask = masks[name](pos, Pn).to(dtype) if name in masks else None
         h = model.model(input_ids=ids).last_hidden_state[0, Pn - 1:]
         return torch.log_softmax(model.lm_head(h).float(), -1).cpu()
 
     def compare(rows, masks, keep=None):
-        match, first, tvs = [], [], []
+        match, first, tvs, per_prompt = [], [], [], []
         by_lang: dict[str, list] = {}
         for row in rows:
             lp = logp(row, masks)
+            n0 = len(tvs)
             if keep is not None:
                 ref.setdefault(keep, []).append([{k: float(lp[t, int(k)]) for k in row["top"][t]} for t in range(len(row["ids"]))])
             for t, tok in enumerate(row["ids"]):
@@ -232,9 +260,11 @@ def phase_hf(a):
                     first.append(top == tok)
                 tvs.append(0.5 * sum(abs(math.exp(float(lp[t, int(k)])) - math.exp(v)) for k, v in row["top"][t].items()))
                 by_lang.setdefault(row.get("lang", "?"), []).append(tvs[-1])
+            per_prompt.append(sum(tvs[n0:]) / max(1, len(tvs) - n0))
         tvs.sort()
         return {"match": sum(match) / len(match), "first": sum(first) / len(first),
                 "dist": sum(tvs) / len(tvs), "dist_p95": tvs[int(0.95 * (len(tvs) - 1))], "steps": len(match),
+                "per_prompt": per_prompt,
                 "dist_by_lang": {k: sum(v) / len(v) for k, v in sorted(by_lang.items())}}
 
     read = lambda cut=0: (lambda pos, Pn: pos < Pn - cut)                      # noqa: E731
@@ -244,6 +274,7 @@ def phase_hf(a):
                  "both": {"read": read(), "write": write()}}
 
     report, lines, fails = {}, [], []
+    paired, paired_lines, paired_fails = {}, [], []
     hdr = f"{'vLLM run':10s} {'HF reference':34s} {'match':>7s} {'first':>7s} {'dist':>8s} {'p95':>8s}"
     lines.append(hdr)
     print(hdr)
@@ -273,31 +304,46 @@ def phase_hf(a):
     for off_s, pr in res["probes"].items():
         o = int(off_s)
         run = f"probe {o:+d}"
-        exact = show(run, f"probe at P{o:+d}", pr["rows"], {"probe": at(o)})
+        exact = show(run, f"probe at P{o:+d}", pr["rows"], {"probe": at(o)}, keep=run)
         others = {f"probe at P{o - 1:+d}": {"probe": at(o - 1)}, f"probe at P{o + 1:+d}": {"probe": at(o + 1)}, "probe off": {}}
         if exact["dist"] > 0.02:
             fails.append(f"{run}: distance {exact['dist']:.4f} from HF with the probe on the same token is above 0.02")
         for label, masks in others.items():
             r = show(run, label, pr["rows"], masks)
+            near, far, p = sign_test(exact["per_prompt"], r["per_prompt"])
+            paired[f"{run} | {label}"] = {"same_token_nearer": near, "alternative_nearer": far, "p": p}
+            note = f"same token nearer on {near} of {near + far} prompts, p = {p:.2g}"
+            paired_lines.append(f"{run:10s} against {label:14s} {note}")
             if r["dist"] < 3 * exact["dist"]:
                 fails.append(f"{run}: HF with '{label}' is not clearly further away than the same token "
                              f"({r['dist']:.4f} vs {exact['dist']:.4f})")
+                if p >= 0.001:
+                    paired_fails.append(f"{run}: against '{label}', {note}")
     for label, x in list(res["arms"].items()) + [(f"probe {int(k):+d}", v) for k, v in res["probes"].items()]:
         st = x["stats"]
         if st["mismatch"] or st["unmatched_requests"] or st["mask_wrong"]:
             fails.append(f"{label}: bookkeeping failed ({st['mismatch']} tokens were not the token at their position, "
                          f"{st['unmatched_requests']} spans matched no request, {st['mask_wrong']} mask values wrong)")
     verdict = "PASS" if not fails else "FAIL"
+    # the same failures with the probes' ratio rule replaced by the paired count where the ratio failed
+    fails_paired = [f for f in fails if "is not clearly further away than the same token" not in f] + paired_fails
     book = {k: v["stats"] for k, v in list(res["arms"].items()) + [(f"probe {k}", v) for k, v in res["probes"].items()]}
     tail = (f"\nbookkeeping: {sum(b['tokens'] for b in book.values())} tokens and {sum(b['mask_values'] for b in book.values())} "
             f"mask values checked, {sum(b['mismatch'] for b in book.values())} wrong tokens, "
-            f"{sum(b['mask_wrong'] for b in book.values())} wrong mask values\n\n{verdict}" + "".join(f"\n  {f}" for f in fails))
+            f"{sum(b['mask_wrong'] for b in book.values())} wrong mask values\n\n{verdict}" + "".join(f"\n  {f}" for f in fails)
+            + "\n\nprobes, per prompt (mean distance over the prompt's steps):\n" + "\n".join(paired_lines)
+            + f"\n\n{'PASS' if not fails_paired else 'FAIL'} with the probes judged on the ratio or the paired count"
+            + "".join(f"\n  {f}" for f in fails_paired))
     print(tail)
-    (out / f"hf_ref_{a.dtype}.json").write_text(json.dumps(ref))
-    if a.dtype != "bfloat16":
-        print(f"(reference at {a.dtype}: hf_ref_{a.dtype}.json written, the bf16 report is left as it was)")
+    for r in report.values():
+        r.pop("per_prompt", None)
+    (out / f"hf_ref_{tag}{'-limit' if a.limit else ''}.json").write_text(json.dumps(ref))
+    if tag != "bfloat16" or a.limit:
+        print(f"(reference {tag}{', first ' + str(a.limit) + ' prompts' if a.limit else ''}: hf_ref_{tag}.json written, "
+              f"the bf16 report is left as it was)")
         return
-    (out / "report.json").write_text(json.dumps({"verdict": verdict, "fails": fails, "report": report, "bookkeeping": book,
+    (out / "report.json").write_text(json.dumps({"verdict": verdict, "fails": fails, "fails_paired": fails_paired,
+                                                 "paired": paired, "report": report, "bookkeeping": book,
                                                  "adapters": res["adapters"], "model": res["model"], "lang": res["lang"]}, indent=1))
     (out / "report.txt").write_text("\n".join(lines) + tail + "\n")
 
@@ -309,28 +355,45 @@ def phase_noise(a):
     0.033 vLLM-vs-HF). An arm that fails the fixed 0.02 bound is therefore re-judged here: it
     passes if vLLM is no more than 1.5 times as far from HF as HF is from itself."""
     out = Path(a.out)
-    x, y = (json.loads((out / f"hf_ref_{d}.json").read_text()) for d in ("bfloat16", "float32"))
+    x, y = (json.loads((out / f"hf_ref_{d}.json").read_text()) for d in ("bfloat16", a.other))
     rep = json.loads((out / "report.json").read_text())
-    lines = [f"{'arm':8s} {'HF bf16 vs HF fp32':>20s} {'vLLM vs HF bf16':>18s}"]
+    lines = [f"{'run':9s} {'HF bf16 vs HF ' + a.other:>30s} {'vLLM vs HF bf16':>18s}"]
     floors = {}
+
+    def same_key(run):
+        if run.startswith("probe"):
+            return f"{run} | probe at P{int(run.split()[1]):+d}"
+        return f"{run} | " + ("no adapter" if run == "base" else "same masks")
+
     for arm in x:
+        if arm not in y:
+            continue
         d = [0.5 * sum(abs(math.exp(sx[k]) - math.exp(sy[k])) for k in sx) for rx, ry in zip(x[arm], y[arm]) for sx, sy in zip(rx, ry)]
         floors[arm] = sum(d) / len(d)
-        key = f"{arm} | " + ("no adapter" if arm == "base" else "same masks")
-        lines.append(f"{arm:8s} {floors[arm]:20.4f} {rep['report'][key]['dist']:18.4f}")
-    fails = []
-    for f in rep["fails"]:
-        arm = f.split(":")[0]
-        within = arm in floors and rep["report"][f"{arm} | same masks"]["dist"] <= 1.5 * floors[arm]
-        if within and ("is above 0.02" in f or "top-token match" in f):
-            lines.append(f"  re-judged, passes: {f}")
-        else:
-            fails.append(f)
+        lines.append(f"{arm:9s} {floors[arm]:30.4f} {rep['report'][same_key(arm)]['dist']:18.4f}")
+
+    def rejudge(src):
+        kept = []
+        for f in src:
+            arm = f.split(":")[0]
+            within = arm in floors and rep["report"][same_key(arm)]["dist"] <= 1.5 * floors[arm]
+            if within and ("is above 0.02" in f or "top-token match" in f):
+                lines.append(f"  re-judged, passes: {f}")
+            else:
+                kept.append(f)
+        return kept
+
+    fails = rejudge(rep["fails"])
     verdict = "PASS" if not fails else "FAIL"
-    lines += ["", f"{verdict} (against the measured precision floor)"] + [f"  {f}" for f in fails]
+    lines += ["", f"{verdict} (against the measured floor, probes on the ratio rule)"] + [f"  {f}" for f in fails]
+    if "fails_paired" in rep:
+        fp = rejudge(rep["fails_paired"])
+        rep.update({"verdict_paired_after_floor": "PASS" if not fp else "FAIL", "fails_paired_after_floor": fp})
+        lines += ["", f"{rep['verdict_paired_after_floor']} (against the measured floor, probes on the ratio or the paired count)"]
+        lines += [f"  {f}" for f in fp]
     print("\n".join(lines))
     rep.update({"verdict_fixed_bound": rep.get("verdict_fixed_bound", rep["verdict"]), "verdict": verdict,
-                "fails_after_floor": fails, "precision_floor": floors})
+                "fails_after_floor": fails, "precision_floor": floors, "floor_reference": a.other})
     (out / "report.json").write_text(json.dumps(rep, indent=1))
     with open(out / "report.txt", "a") as fh:
         fh.write("\n" + "\n".join(lines) + "\n")
@@ -356,8 +419,13 @@ def main():
     h = sub.add_parser("hf")
     h.add_argument("--out", required=True)
     h.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float32"])
+    h.add_argument("--attn", default=None, choices=["eager", "sdpa"],
+                   help="attention kernel; 'eager' at bf16 is a second reference that needs no float32 copy")
+    h.add_argument("--device", default="cuda")
+    h.add_argument("--limit", type=int, default=0, help="first N prompts only (smoke tests; writes no report)")
     nz = sub.add_parser("noise")
     nz.add_argument("--out", required=True)
+    nz.add_argument("--other", default="float32", help="tag of the second HF reference: float32 or bfloat16-eager")
     a = ap.parse_args()
     {"vllm": phase_vllm, "hf": phase_hf, "noise": phase_noise}[a.phase](a)
 
