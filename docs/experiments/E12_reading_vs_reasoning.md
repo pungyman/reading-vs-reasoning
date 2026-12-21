@@ -236,6 +236,49 @@ almost nothing, passing 23 of 408 and 40 of 451. That is the low-coverage case t
 bring back before training any write adapter, and it is selection as well as size: the questions
 with a native solution are the ones the model already handles in the language.
 
+**Pilot, 3B Telugu read adapter (2026-12-19).** Three learning rates, seed 0, the fixed recipe (five
+epochs, 370 updates, a checkpoint every half epoch), each about 88 minutes at a peak of 8.2 GB
+beside another job; all three ran to the end. Every checkpoint was then generated from on the 128
+check questions with the fast scorer (eval seed 0). The untouched model scores 0.102 on those
+questions, answers in Telugu and averages 1,056 tokens. Check loss, then accuracy:
+
+| update (epoch) | lr 5e-5 | lr 1e-4 | lr 2e-4 |
+|---|---|---|---|
+| 37 (0.5) | 0.398 · 0.234 | 0.365 · 0.258 | 0.352 · 0.297 |
+| 74 (1.0) | 0.345 · 0.258 | 0.331 · 0.281 | 0.321 · 0.336 |
+| 111 (1.5) | 0.328 · 0.320 | 0.316 · 0.359 | 0.312 · 0.320 |
+| 148 (2.0) | 0.319 · 0.375 | **0.308** · 0.375 | **0.303** · 0.383 |
+| 185 (2.5) | 0.320 · 0.352 | 0.318 · 0.430 | 0.311 · 0.492 |
+| 222 (3.0) | **0.315** · 0.414 | 0.311 · 0.430 | 0.311 · 0.516 |
+| 259 (3.5) | 0.316 · 0.391 | 0.330 · 0.406 | 0.342 · **0.523** |
+| 296 (4.0) | 0.322 · 0.406 | 0.334 · 0.453 | 0.339 · 0.469 |
+| 333 (4.5) | 0.330 · **0.438** | 0.363 · 0.461 | 0.381 · 0.484 |
+| 370 (5.0) | 0.334 · 0.391 | 0.369 · **0.477** | 0.400 · 0.469 |
+
+The read adapter does what it was built to do: from 0.10 to between 0.40 and 0.52, with every
+answer in English (in-Telugu rate 0.000 at all thirty checkpoints) and about 230 tokens long
+instead of 1,056. For scale, and with the warning that these are different question sets, the best
+hand-written prompt on 3B Telugu reaches 0.25 on held-out. The held-out and MGSM scores are what
+count and are not run yet.
+
+**The lowest-loss checkpoint is not the most accurate one, so checkpoints are selected on check
+accuracy everywhere**, which is the rule this section set before the pilot. Check loss bottoms out
+at epoch 2 to 3 and then climbs while training loss keeps falling (to 0.08 at lr 2e-4), the
+ordinary sign of fitting the exact wording of 512 solutions; accuracy from generation keeps rising
+through that, and at lr 2e-4 the lowest-loss checkpoint scores 0.383 against 0.523 three
+checkpoints later. Teacher-forced loss on one sampled solution per question punishes a correct
+solution worded differently, so it stops tracking the thing we want once the adapter is confident.
+The trainer still writes `adapter.pt` at the lowest loss; with `--keep-all` the choice is made
+afterwards by the scorer.
+
+One eval seed of 128 questions has a standard error of about 0.04, which cannot separate lr 1e-4
+from 2e-4 or one late checkpoint from the next. All thirty checkpoints were therefore scored on
+eval seeds 1 and 2 as well (`logs/e11/e12_pilot_score_s12.log`, finished without error on
+2026-12-20); **those numbers are on the box and not yet in this table**, because the box stopped
+answering SSH before they were read. The learning rate is fixed from the three-seed means, not
+from the table above. The write half of the pilot waits on the coverage decision, and the 7B
+Bengali cell on a free card.
+
 ## Combinations
 
 Best prompt with the agent's edit, and best prompt with the read adapter, to test whether the

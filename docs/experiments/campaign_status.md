@@ -19,6 +19,17 @@ Bengali, Telugu and Swahili. Design, sanctioned run list and build state:
 in the top section of [`E11_status.md`](E11_status.md). It runs on the 4xL40S box, which is
 currently shared with another user's training jobs, so 7B work and agent runs wait for cards.
 
+State on 2026-12-21. Built and gated: the gated-adapter trainer, the vLLM fast path and its scorer
+(3B, random and trained read adapters). Measured: the 3B hand-written prompt grid in all three
+languages, the 3B coverage counts, and the 3B Telugu read-adapter pilot (0.10 to 0.40–0.52 on the
+check questions, in English; lowest check loss is not the most accurate checkpoint, so selection is
+on check accuracy). **Waiting on the user:** write adapters for 3B Telugu and Swahili have an own
+native solution for only 154 and 118 of 512 questions; no write adapter is trained until they
+choose between training on that, sampling more, or loosening the own-solutions rule. **Waiting on
+the box:** it stopped answering SSH on 2026-12-21 with the pilot's three-seed check scores still
+unread (`logs/e11/e12_pilot_score_s12.log`); 7B data, the 7B prompt grid, the 7B gate and the eight
+Swahili agent runs need cards the other user's jobs hold. Nothing of ours is running there.
+
 ## E11 is the live campaign; its state lives in `E11_status.md` (2026-11-16)
 
 Since 2026-11-11 the live work is E11, weight-space programming: a Claude agent edits Qwen2.5's
