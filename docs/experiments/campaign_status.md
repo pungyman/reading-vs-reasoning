@@ -71,6 +71,19 @@ outage a day earlier that cleared by itself).** Nothing below is known past that
   samples, a 2% yield per sample) and was on the second; Swahili and Bengali follow, then the 7B
   Bengali read pilot, then the 7B top-ups.
 
+**2026-12-22, 10:20 UTC: still down, nineteen hours on, and it looks like the box rather than the
+network.** The public address answers on port 22 (no SSH greeting, so most likely the gateway in
+front of the box) while the forwarded port 1024 is closed and nothing answers a ping. A gateway
+that is up with its forward dead means the machine behind it is off, rebooting or unplugged from
+the inside network, which the day-earlier outage (everything of ours survived it) was not shown to
+be. So when it returns, check `uptime -s` before anything else: after a reboot none of our chains,
+the recheck script or the queue server will be running, the queue's `hold` jobs will name dead
+pids, and GPU 0 may or may not have been reset — verify the card before removing its hold. The
+work done meanwhile needs no GPU: `scripts/e12_prompt_tests.py` (the paired tests the prompt grid
+owed; run it on the box, where the December shards are) and the English back-translations for the
+translation ceiling (`data/e11/backtranslated/`, git-ignored like the rest of `data/`, so they go
+to the box by `scp`).
+
 ## E11 is the live campaign; its state lives in `E11_status.md` (2026-11-16)
 
 Since 2026-11-11 the live work is E11, weight-space programming: a Claude agent edits Qwen2.5's

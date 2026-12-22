@@ -68,6 +68,34 @@ and the unedited Qwen solves that. Because held-out and MGSM are parallel, the E
 give the true ceiling (about 89%); the back-translation shows how much of the gap is the dataset's
 own translation noise, which no reading fix can recover.
 
+The back-translations exist as of 2026-12-22: `data/e11/backtranslated/{heldout,mgsm}_{bn,te,sw}.jsonl`,
+250 questions each, git-ignored like the rest of `data/` (they are test items), so they reach the
+box by `scp`; the `oracle_en` runs themselves are not done. The translator was Claude Fable 5.2,
+one subagent per set, shown only the target-language questions and told to translate what the text
+says, to keep its errors, gaps and ambiguity rather than repair them, and not to reproduce an
+English original it might remember. That last instruction matters because the originals are GSM8K
+and MGSM, which a strong model has certainly seen; how well it was obeyed can only be bounded.
+Against the English originals (available for every set but held-out Telugu, whose problems are
+Sarvam's), the share of translations that match word for word is 6, 18, 4, 3 and 5 of 250 for
+held-out bn, held-out sw and MGSM bn, te, sw, with mean word overlap 0.71 to 0.84; the identical
+ones are short problems whose translation is literal, so this reads as translation, not recall,
+but it is the reason the ceiling should be called an upper bound. Every file has its 250 ids in
+order, and the set of numbers in each translation equals the set in its source for all 1,500
+questions but one (a "1-time" award written "one-time").
+
+Two things from the translators' own notes, to be tested when `oracle_en` is scored and not
+before. First, they flagged source questions whose text is garbled, ambiguous or mistranslated in
+a way that could change the answer: 66 of 250 in held-out Bengali (plus one question that is
+already English), 32 in held-out Swahili, 23 in held-out Telugu, and 20, 38 and 24 in MGSM bn, te,
+sw (ids in `data/e11/backtranslated/translator_flags.json`). These are six translators' separate
+judgements with no common threshold, so the counts are not comparable across sets as they stand,
+but they give a prediction: if translation noise is a real share of the gap, the unedited model's
+errors under `oracle_en` should concentrate on the flagged questions. Second, one translator noted
+that some defects vanish in translation — a Swahili word for body-part feet used as the length
+unit comes out as "feet" either way — so the back-translation repairs a little of the noise
+silently, which again makes the ceiling an upper bound on what a perfect reader of the source
+could reach.
+
 **Hand-written prompts on 3B, measured (2026-12-19).** Unedited Qwen2.5-3B, accuracy in any answer
 language, held-out / MGSM, each the mean of three eval seeds over 250 problems. The `native` column
 is the frozen reference (`frozen-vllm`), the others are under
@@ -82,8 +110,13 @@ the same problems for Bengali, Swahili and MGSM; Telugu's held-out set is a diff
 | Telugu | 0.108 / 0.097 | 0.089 / 0.065 | 0.132 / 0.101 | 0.189 / 0.188 | 0.177 / 0.149 | 0.248 / 0.199 |
 | Swahili | 0.140 / 0.085 | 0.103 / 0.056 | 0.153 / 0.097 | 0.188 / 0.112 | 0.189 / 0.109 | 0.231 / 0.144 |
 
-Three things to read off it, none of them tested for significance yet (the paired McNemar against
-the frozen shards is owed). The order of the prompts is the same in all three languages:
+Three things to read off it, none of them tested for significance yet: the test is written
+(`scripts/e12_prompt_tests.py`, each prompt against the frozen native prompt on the same problems
+and seeds, counted per (problem, seed) and, conservatively, one vote per problem, with a Holm
+correction) but the December shards are on the box, which was unreachable when it was written. On
+the November Bengali shards that are on the Mac it gives, per problem, 104 up / 37 down for
+`exemplars_en` and 97 / 37 for `instruct_en` on held-out (p below 1e-6 each) and no difference
+between the two (49 / 56, p 0.56). The order of the prompts is the same in all three languages:
 translate-then-solve is best, the two English-reasoning prompts sit together below it, the glossary
 is within two and a half points of the native prompt, and removing the worked examples costs two
 to seven.
