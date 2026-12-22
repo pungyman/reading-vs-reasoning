@@ -84,6 +84,29 @@ owed; run it on the box, where the December shards are) and the English back-tra
 translation ceiling (`data/e11/backtranslated/`, git-ignored like the rest of `data/`, so they go
 to the box by `scp`).
 
+**2026-12-22, 11:00 UTC: it came back, not rebooted (`uptime -s` 2026-12-06), and dropped again ten
+minutes later.** So the outages are the link in front of the box after all, and everything of
+ours ran through this one. What is known from those ten minutes:
+
+- Chains A and B2 and the gate recheck all finished (`e12_gpu3_chain.log`); the results are in the
+  E12 doc: coverage after the top-up for all six cells, the 7B prompt grid, the recheck.
+- **The 7B gate is one measurement short.** The paired count passes everywhere; the eager floor
+  ran out of memory beside a training job. `logs/e11/e12_7b_block.sh` (pid 1208739) waits for the
+  running agent run to end, measures the floor on the empty card and, only if the gate passes at
+  0.7 x the eager floor, scores the three 7B Bengali read-pilot runs on the check set
+  (`logs/e11/e12_pilot_score_7b-bn.log`, stamps in the chain log ending `7B-BLOCK DONE`). It needs
+  the queue hold `e12-7b-block-ext` on GPU 3 with that pid; **the hold was not confirmed before the
+  link dropped** (a first attempt recorded the wrong pid and was lost). Without the hold the
+  script fails safe: it finds the card busy with the run's scoring, stamps that and exits, and it
+  must then be started again. The 7B rule is unchanged: score no 7B adapter until the gate passes.
+- The 7B Bengali read pilot trained at 1e-4, 2e-4 and 4e-4 (about 74 minutes each, peak 16.8 GB);
+  unscored for the reason above, so the learning rate is not frozen yet.
+- Swahili agent runs: `3b-sw-R-b50-opus-s0` finished and scored (result not read yet, not in
+  Notion yet); `3b-sw-N-b50-opus-s0` started 10:47 UTC on GPU 3; six more pending. GPU 0 is still
+  held for its fault.
+- Box checkout is at `8510da8` plus the gate change if the pull went through (verify); the
+  back-translations were copied and their checksums matched.
+
 ## E11 is the live campaign; its state lives in `E11_status.md` (2026-11-16)
 
 Since 2026-11-11 the live work is E11, weight-space programming: a Claude agent edits Qwen2.5's

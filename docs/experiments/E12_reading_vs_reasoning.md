@@ -132,6 +132,28 @@ reason in English, which leaves reading. One caution on the Telugu native column
 average 1,055 tokens and 9–11% hit the cap, so a little of its deficit is length rather than
 error; the English-prompt rows are under 1.2%.
 
+**Hand-written prompts on 7B, measured (2026-12-21).** Same prompts, same sets and seeds, unedited
+Qwen2.5-7B, held-out / MGSM. The native column is the frozen reference and is not copied here yet
+(it and the paired tests are read on the box, with `e12_prompt_tests.py`), so only the order among
+the prompts is read below.
+
+| 7B | `zero_shot` | `glossary` | `instruct_en` | `exemplars_en` | `translate_en` |
+|---|---|---|---|---|---|
+| Bengali | 0.719 / 0.613 | 0.753 / 0.675 | 0.785 / 0.707 | 0.689 / 0.621 | 0.804 / 0.731 |
+| Telugu | 0.320 / 0.313 | 0.340 / 0.341 | 0.379 / 0.381 | 0.304 / 0.325 | 0.412 / 0.437 |
+| Swahili | 0.253 / 0.148 | 0.297 / 0.197 | 0.371 / 0.207 | 0.232 / 0.147 | 0.412 / 0.265 |
+
+Translate-then-solve is again the best prompt in every language, and the one-line English
+instruction is next. What differs from 3B is `exemplars_en`: there it matched `instruct_en`, here
+it is six to fourteen points below it and no better than no examples at all. The reason is
+visible in the answer language: on 3B English examples moved the answer out of the language
+almost completely, on 7B they do so only partly (6–16% of Bengali answers, 41% of Telugu and
+43–50% of Swahili are still in the language), so the larger model follows the question's language over
+the examples' and gets the benefit only when told in words. The two instructed-English prompts
+answer in the language on under 1% of problems. Swahili on MGSM stays low under every prompt
+(0.265 at best against 0.412 on held-out), a gap between the two Swahili sets that the
+translation ceiling should help explain.
+
 ## Method 3 — LoRA with read and write adapters (PAD, redesigned)
 
 PAD is Dadhichi's QRE-LoRA (read) plus native-output adapter (write). We keep its core and change
@@ -288,6 +310,36 @@ both floors to calibrate the eager floor against float32, then 7B. If 7B still f
 the next step is a float32 floor on an empty card or a weaker probe at P-1 and P, not a looser
 rule.
 
+**The recheck ran (2026-12-21 evening); 7B is one measurement short of a verdict.** The positive
+control passes as before: 3B Telugu with random adapters, on the fixed bounds and on the paired
+count. On 7B the paired count is unambiguous. HF with the probe on the same token is nearer to
+vLLM than HF with the probe one token to either side, or off, on 22 to 24 of the 24 prompts in
+every one of the twelve comparisons (p at most 2e-5), so the engine applies each mask at the token
+the trainer does, and the two probes that had failed only the 3x ratio (P-6, P-5) now pass. What
+still fails is the fixed 0.02 bound on the same-token distance at P-1 (0.0429) and P+0 (0.0583),
+which is the thing a same-precision floor is for, and the eager reference that would give it ran
+out of memory: it was started beside the 7B Bengali pilot's training job and needs more than the
+25 GB that left. It needs an empty card.
+
+The 3B four-language run, where both floors fit, calibrates the cheaper one. Mean distance, HF
+bf16 against HF float32 / HF bf16 against HF bf16 with eager attention / vLLM against HF bf16:
+
+| | base | read | write | both | P-6 | P-5 | P-1 | P+0 |
+|---|---|---|---|---|---|---|---|---|
+| float32 floor | 0.0068 | 0.0314 | 0.0072 | 0.0382 | 0.0071 | 0.0070 | 0.0110 | 0.0134 |
+| eager floor | 0.0118 | 0.0661 | 0.0141 | 0.0721 | 0.0137 | 0.0128 | 0.0179 | 0.0255 |
+| vLLM | 0.0080 | 0.0333 | 0.0077 | 0.0418 | 0.0080 | 0.0080 | 0.0111 | 0.0133 |
+
+vLLM sits at the float32 floor on every row, which is the result the gate wants. But the eager
+floor is 1.6 to 2.1 times the float32 one, so judging against 1.5 times an eager floor would be
+about twice as lenient as the rule the 3B gate passed under. The allowance against an eager
+reference is therefore 0.7 times the floor (`noise --factor`, the default when the reference is
+eager): never looser than 1.5 times float32 on any of these rows, and 3B still passes under it.
+That number was fixed before any 7B floor existed. The measurement is scheduled for the first
+moment GPU 3 is empty (`logs/e11/e12_7b_block.sh`, behind the running agent run, with a queue
+hold so the next job waits for it); if the gate then passes it goes straight on to score the 7B
+Bengali pilot, and if not it scores nothing.
+
 **Coverage of own solutions, 3B (2026-12-19).** Questions of the 512 with at least one correct,
 complete solution by the untouched model, from 4 English and 8 native samples each:
 
@@ -339,6 +391,31 @@ That is a 2% yield per sample against 12% in the first pass over all training qu
 "large gain" was optimistic: the questions left after eight tries are much harder for the model
 in the language than the near-neighbour count suggested. Stages 32 and 64 were still running when
 the box dropped off the network on 2026-12-21; their counts go here.
+
+**Coverage after the top-up (2026-12-22), all six cells.** Training questions of 512 with an own
+native solution, by samples drawn, then what is left at 64: a fallback translation only, or no
+native target at all. Check-set questions of 128 at 64 samples in the last column.
+
+| | 8 | 16 | 32 | 64 | fallback only | none | check at 64 |
+|---|---|---|---|---|---|---|---|
+| 3B Bengali | 334 | 364 | 401 | 427 | 5 | 80 | 107 |
+| 3B Telugu | 154 | 198 | 244 | 292 | 11 | 209 | 74 |
+| 3B Swahili | 118 | 164 | 203 | 238 | 21 | 253 | 64 |
+| 7B Bengali | 425 | 443 | 455 | 461 | 14 | 37 | 117 |
+| 7B Telugu | 286 | 313 | 356 | 385 | 56 | 71 | 104 |
+| 7B Swahili | 237 | 278 | 321 | 367 | 69 | 76 | 85 |
+
+So the first-stage count undersold it. Each doubling adds about as many questions as the one
+before (3B Telugu 44, 46, 48 training questions; 3B Swahili 46, 39, 35), which is what a long tail
+of per-question success rates looks like: the yield per sample falls (2%, 1.4%, 0.8% on 3B
+Telugu) while the samples drawn double. The two weak 3B cells roughly double their coverage, to
+57% and 46% of the training questions, and every 7B cell is above 70%. The cost was 2.6 hours for
+3B Telugu (20,544 samples, long answers) and 70 minutes or less for each of the others. Two
+things changed in the residue as the stages went on and belong in the write-up: in Bengali the
+share of rejected samples that are correct but not in the language grows with the stage (39, 75,
+144 on 3B), so the hard Bengali questions are ones the model solves by leaving Bengali; and the
+luck caveat above now applies to the 61 3B Telugu questions first solved between samples 32 and
+63, which the model gets right in the language under 3% of the time.
 
 **Pilot, 3B Telugu read adapter (2026-12-19).** Three learning rates, seed 0, the fixed recipe (five
 epochs, 370 updates, a checkpoint every half epoch), each about 88 minutes at a peak of 8.2 GB
