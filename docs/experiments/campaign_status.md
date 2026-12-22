@@ -121,6 +121,25 @@ tests (E12 doc). Next when the 7B block has run: freeze the learning rate by the
 doc, then the write half of the pilot; the `oracle_en` translation-ceiling runs and the remaining
 3B work fit beside an agent run (17 GB free on GPU 3 while one is running) and need scheduling.
 
+**Seat switch and translation ceiling (2026-12-22, about 12:15 UTC).** Three more scripts of ours
+are on the box, all in `/localstorage/vaibhav/lrd/logs/e11/`, each writing its pid to a `.pid`
+file beside it and stamping the chain log:
+
+- `e12_oracle_3b.sh`: the `oracle_en` translation-ceiling runs for 3B (bn, te, sw; held-out and
+  MGSM), running beside the agent run at 9 GB; ends with `ORACLE-3B DONE`.
+- `e12_oracle_7b.sh`: the same for 7B, which needs the empty card, so it waits for the 7B block
+  and runs after it under its own queue hold (`e12-7b-oracle-ext`, confirmed); `ORACLE-7B DONE`.
+  The queue takes GPU 3 back for the Swahili runs only when both holds have lapsed.
+- `e12_seat_swap.sh`: **the user asked (2026-12-22) for the agent runs to use their own login.**
+  The queue server has `CLAUDE_CONFIG_DIR=.../claude-config` fixed in its environment, so the
+  switch is a symlink: once the user has logged in to `claude-config-shaanil` (they do this
+  themselves; settings.json with the 1M auto-compact window is already copied there) and no agent
+  run is in flight while a hold or scoring job has GPU 3, the script makes one test call on the
+  new login, renames `claude-config` to `claude-config-vaibhav` and links `claude-config` to the
+  new folder. A failed test call changes nothing. Look for a `seat swap:` line in the chain log;
+  until it appears, runs are still on Vaibhav's seat. Going back is removing the link and
+  renaming the folder back. The one-run-at-a-time cap stays (one usable card).
+
 ## E11 is the live campaign; its state lives in `E11_status.md` (2026-11-16)
 
 Since 2026-11-11 the live work is E11, weight-space programming: a Claude agent edits Qwen2.5's
