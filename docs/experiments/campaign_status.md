@@ -138,7 +138,12 @@ file beside it and stamping the chain log:
   new login, renames `claude-config` to `claude-config-vaibhav` and links `claude-config` to the
   new folder. A failed test call changes nothing. Look for a `seat swap:` line in the chain log;
   until it appears, runs are still on Vaibhav's seat. Going back is removing the link and
-  renaming the folder back. The one-run-at-a-time cap stays (one usable card).
+  renaming the folder back. The user logged in to the new folder at 12:18 UTC (their premium
+  seat), so the swap is only waiting for the running agent run to end.
+- `e12_cap_after_swap.sh`: the user allows **three agent runs at once on their seat when GPUs are
+  free** (2026-12-22). The cap file `queue.max_runs` stays at 1 until the swap's line is in the
+  chain log, then this script writes 3; it must never be above 1 while runs are on a standard
+  seat. With GPU 0 faulted and GPUs 1 and 2 held by the other user's jobs it changes nothing yet.
 
 ## E11 is the live campaign; its state lives in `E11_status.md` (2026-11-16)
 
