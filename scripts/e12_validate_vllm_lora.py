@@ -353,8 +353,16 @@ def phase_noise(a):
     strong random adapter can push the model into flat distributions where rounding alone moves
     the top five a lot (measured on 3B, four languages interleaved: read 0.031 HF-vs-HF against
     0.033 vLLM-vs-HF). An arm that fails the fixed 0.02 bound is therefore re-judged here: it
-    passes if vLLM is no more than 1.5 times as far from HF as HF is from itself."""
+    passes if vLLM is no more than 1.5 times as far from HF as HF is from itself.
+
+    The eager-attention reference is the floor that fits beside other jobs on a shared card (a
+    float32 copy of 7B does not), but it is a looser one: on 3B, where both were measured on the
+    same runs (2026-12-21), HF-vs-eager was 1.6 to 2.1 times HF-vs-float32 on every arm and probe.
+    So against an eager reference the allowance is 0.7 times the floor, not 1.5 times, which on
+    those rows is never more lenient than the float32 rule (0.7 x 2.1 < 1.5). Fixed before any 7B
+    floor was read."""
     out = Path(a.out)
+    factor = a.factor if a.factor is not None else (0.7 if a.other.endswith("eager") else 1.5)
     x, y = (json.loads((out / f"hf_ref_{d}.json").read_text()) for d in ("bfloat16", a.other))
     rep = json.loads((out / "report.json").read_text())
     lines = [f"{'run':9s} {'HF bf16 vs HF ' + a.other:>30s} {'vLLM vs HF bf16':>18s}"]
@@ -376,7 +384,7 @@ def phase_noise(a):
         kept = []
         for f in src:
             arm = f.split(":")[0]
-            within = arm in floors and rep["report"][same_key(arm)]["dist"] <= 1.5 * floors[arm]
+            within = arm in floors and rep["report"][same_key(arm)]["dist"] <= factor * floors[arm]
             if within and ("is above 0.02" in f or "top-token match" in f):
                 lines.append(f"  re-judged, passes: {f}")
             else:
@@ -385,15 +393,16 @@ def phase_noise(a):
 
     fails = rejudge(rep["fails"])
     verdict = "PASS" if not fails else "FAIL"
-    lines += ["", f"{verdict} (against the measured floor, probes on the ratio rule)"] + [f"  {f}" for f in fails]
+    lines += ["", f"{verdict} (against {factor:g} x the measured floor, probes on the ratio rule)"] + [f"  {f}" for f in fails]
     if "fails_paired" in rep:
         fp = rejudge(rep["fails_paired"])
         rep.update({"verdict_paired_after_floor": "PASS" if not fp else "FAIL", "fails_paired_after_floor": fp})
-        lines += ["", f"{rep['verdict_paired_after_floor']} (against the measured floor, probes on the ratio or the paired count)"]
+        lines += ["", f"{rep['verdict_paired_after_floor']} (against {factor:g} x the measured floor, probes on the ratio or the paired count)"]
         lines += [f"  {f}" for f in fp]
     print("\n".join(lines))
     rep.update({"verdict_fixed_bound": rep.get("verdict_fixed_bound", rep["verdict"]), "verdict": verdict,
-                "fails_after_floor": fails, "precision_floor": floors, "floor_reference": a.other})
+                "fails_after_floor": fails, "precision_floor": floors, "floor_reference": a.other,
+                "floor_factor": factor})
     (out / "report.json").write_text(json.dumps(rep, indent=1))
     with open(out / "report.txt", "a") as fh:
         fh.write("\n" + "\n".join(lines) + "\n")
@@ -426,6 +435,8 @@ def main():
     nz = sub.add_parser("noise")
     nz.add_argument("--out", required=True)
     nz.add_argument("--other", default="float32", help="tag of the second HF reference: float32 or bfloat16-eager")
+    nz.add_argument("--factor", type=float, default=None,
+                    help="allowance as a multiple of the floor (default 1.5 for float32, 0.7 for an eager reference)")
     a = ap.parse_args()
     {"vllm": phase_vllm, "hf": phase_hf, "noise": phase_noise}[a.phase](a)
 
