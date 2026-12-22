@@ -216,9 +216,44 @@ worst). The gate now measures that floor and judges against it.
 
 It also passes with a **trained** read adapter (the first checkpoint of the 3B Telugu pilot, half
 an epoch in): read arm 0.0089 from HF under the same masks against 0.174 with the adapter off,
-top-token match 0.997. **Still owed:** a trained write adapter, and 7B, which needs a free card
-(the float32 floor for 7B needs 30 GB and may never be worth running; the fixed bound and the
-probes do not need it).
+top-token match 0.997. **Still owed:** a trained write adapter, and a passing verdict on 7B.
+
+**7B: the gate fails on its probes as written, and nothing 7B is scored through the fast path until
+that is settled (2026-12-21).** Telugu, 24 prompts, random adapters. What passes: the bookkeeping
+(101,208 tokens and as many mask values, none wrong) and all three adapter arms (read 0.0069, write
+0.0064, both 0.0080 from HF under the same masks, against a no-adapter 0.0046 and 0.068 to 0.088
+with the adapter off). What fails is check 3. The probes at P-6 and P-5 behave as on 3B (0.010 and
+0.012 on the same token, 0.029 to 0.049 one token away; one "probe off" comparison is 2.7 times
+further instead of 3). The probes at P-1 and P sit at 0.043 and 0.058 on the same token, above the
+0.02 bound, with the alternatives at 0.11 to 0.15: nearest in every case, but by a factor of 1.9 to
+3.1, not 3.
+
+The stored vLLM output says why, short of proof. On 3B the std-0.2 probe drives the probed
+position onto one junk token (the same token at about 0.27 on all 24 prompts). On 7B the same
+probe leaves that position near-uniform over the vocabulary: the top token averages 0.07, the gap
+to the second 0.04, the smallest gap 0.000, and the token differs on every prompt. A distribution
+that flat is decided by rounding, so HF's top token matching vLLM's on none of 24 prompts is what
+rounding alone predicts, and so is a same-token distance several times the usual floor. The
+wording above, that "the fixed bound and the probes do not need" a measured floor, was wrong for
+7B. The ratio rule presumes the floor sits far below the off-by-one distance; here it does not.
+
+So the gate gained two things, written before the 7B data is re-read (`e4ca987`). A paired count
+that assumes no scale: per prompt, is HF with the probe on the same token nearer to vLLM than HF
+with the probe one token to either side, or off; a probe passes on the 3x ratio or, failing that,
+when the same token is nearer on enough prompts for a one-sided sign test at p < 0.001 (20 of 24).
+And a rounding floor that fits on a shared card: a second HF pass at bf16 with eager attention,
+compared with the first by `noise --other bfloat16-eager`, re-judges the 0.02 bound per probe as
+it already did per arm (a float32 copy of 7B is 30 GB). The fixed-bound verdict stays FAIL in the
+record and both readings are printed. Checked on the Mac with HF float32 standing in for vLLM on
+1.5B: the aligned case passes at distance 0.0000 with 10 of 10 on every comparison, and a probe
+stored from a run one token early is caught (the true position at 0.0001 and nearer on 10 of 10,
+the claimed one at 0.28). The same stand-in against a bf16 CPU reference put correctly aligned
+probes 0.06 to 0.13 apart, which is the flat-regime effect reproduced with one code path on both
+sides. `logs/e11/e12_gate_recheck.sh` on the box runs the re-reading when chain A releases its 7B
+engine: 3B Telugu first as a positive control on real vLLM output, the four-language 3B run with
+both floors to calibrate the eager floor against float32, then 7B. If 7B still fails after that,
+the next step is a float32 floor on an empty card or a weaker probe at P-1 and P, not a looser
+rule.
 
 **Coverage of own solutions, 3B (2026-12-19).** Questions of the 512 with at least one correct,
 complete solution by the untouched model, from 4 English and 8 native samples each:
@@ -236,6 +271,20 @@ almost nothing, passing 23 of 408 and 40 of 451. That is the low-coverage case t
 bring back before training any write adapter, and it is selection as well as size: the questions
 with a native solution are the ones the model already handles in the language.
 
+**Coverage of own solutions, 7B (first pass, 2026-12-21).** Same counts, same 4 and 8 samples:
+
+| 7B | own English solution | own native solution | native by fallback translation only | no native target |
+|---|---|---|---|---|
+| Bengali | 466 | 425 | 23 | 64 |
+| Telugu | 490 | 286 | 92 | 134 |
+| Swahili | 472 | 237 | 125 | 150 |
+
+7B is better covered everywhere: an own native solution for 83%, 56% and 46% of the questions,
+and the fallback translation now does real work (it is the only target for 92 of the 226 Telugu
+questions without a native solution and 125 of 275 in Swahili, against 18 of 358 and 31 of 394 on
+3B). The
+check sets follow the same pattern (108, 80 and 63 of 128 with an own native solution).
+
 **Decision (user, 2026-12-21): take more samples per question.** The own-solutions rule stays; what
 changes is how hard we look for an own native solution. `e12_lora_data.py --top-up 64` draws
 native samples 8 to 63 in doubling stages (16, 32, 64), only for questions that still have none,
@@ -250,6 +299,13 @@ check the reasoning. And the selection problem shrinks but does not vanish: ques
 never solves natively in 64 tries still have no target unless the fallback translation passed.
 In the first pass the unsolved Telugu questions had many near neighbours (53 questions solved
 once in 8, 27 twice), which is why a large gain is expected; the staged counts will say.
+
+First staged count, 3B Telugu, samples 8 to 15 (train and check together): 3,568 samples for the
+446 questions without a native solution took 26.8 minutes and kept 71, covering 55 new questions.
+That is a 2% yield per sample against 12% in the first pass over all training questions, so the expected
+"large gain" was optimistic: the questions left after eight tries are much harder for the model
+in the language than the near-neighbour count suggested. Stages 32 and 64 were still running when
+the box dropped off the network on 2026-12-21; their counts go here.
 
 **Pilot, 3B Telugu read adapter (2026-12-19).** Three learning rates, seed 0, the fixed recipe (five
 epochs, 370 updates, a checkpoint every half epoch), each about 88 minutes at a peak of 8.2 GB
@@ -315,6 +371,22 @@ rate.
 fourth 3B Telugu run at lr 4e-4 was started on 2026-12-21, and the 7B Bengali half of the pilot
 runs 1e-4 / 2e-4 / 4e-4 rather than the 5e-5 / 1e-4 / 2e-4 written above, since 5e-5 was plainly
 the worst here. The write half of the pilot waits on the coverage decision.
+
+**lr 4e-4, 3B Telugu (2026-12-21): the gain has flattened, so the grid stops here.** Same recipe,
+111 minutes on a card shared three ways. Check loss by checkpoint: 0.337, 0.315, 0.312, **0.300**,
+0.307, 0.310, 0.334, 0.338, 0.382, 0.403, so again lowest at epoch 2 and climbing after. Mean check
+accuracy over the three eval seeds: 0.328, 0.372, 0.401, 0.411, 0.466, 0.471, 0.536, 0.495, 0.505,
+**0.547**; every answer in English, about 230 tokens. Over the last six checkpoints that is 0.503
+against 0.493 at 2e-4, 0.441 at 1e-4 and 0.416 at 5e-5: each doubling bought 2.5, 5 and then 1
+point, and one point is well inside the noise (a 384-answer mean has a standard error near 0.025,
+and this is one training seed). 4e-4 is ahead of 2e-4 at seven of ten checkpoints and has the best
+single checkpoint, the last one, against 0.513. An 8e-4 run is not worth a card: the curve is flat
+and the loss already overfits hardest at the top rate.
+
+The rate is frozen after the 7B Bengali half, by a rule fixed now: take the rate with the highest
+last-six mean summed over the two pilot cells; if the top two are within 0.02 of each other,
+take the lower one, since it is the safer choice for the cells that were not piloted (other
+languages, write adapters). On 3B Telugu alone that rule gives 2e-4.
 
 ## Combinations
 

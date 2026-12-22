@@ -49,6 +49,28 @@ other user's two pids, our wrapper's and chain B2's), so it starts
 nothing there until those processes exit; the queue itself cannot see other people's jobs, so if
 they move cards again a queued job can land beside one and fail.
 
+**Where it stood when the box dropped off the network again (last seen 2026-12-21 about 15:30
+UTC; still unreachable on 2026-12-22, no ping and the SSH port closed, the same symptom as the
+outage a day earlier that cleared by itself).** Nothing below is known past that time; read
+`repo/logs/e11/e12_gpu3_chain.log` first when it is back.
+
+- *Finished on chain A:* 7B own-solutions data for bn, te, sw (coverage table in the E12 doc), the
+  7B gate run, the 7B Bengali prompt grid (39 minutes; results not read yet). Telugu and Swahili
+  grids were to follow, then `CHAIN-A DONE`.
+- *The 7B gate failed its single-token probes* (bookkeeping and the three adapter arms pass). The
+  reading, the revised check (`e4ca987`) and the plan are in the E12 doc under "7B: the gate
+  fails". A third script of ours, `logs/e11/e12_gate_recheck.sh` (pid 3964272 when started), waits
+  for `CHAIN-A DONE` and then re-reads 3B and 7B on the HF side; it writes
+  `repo/logs/e11/e12_gate_recheck.log` and ends with `GATE-RECHECK DONE` in the chain log. It has
+  **no queue hold of its own** (the box went away before one was added); it is covered only while
+  chain B2's hold is alive, which it should be for many hours longer than the recheck takes.
+  **Until 7B passes, score no 7B adapter through `e12_lora_score.py`.**
+- *lr 4e-4 on 3B Telugu is scored:* last-six mean 0.503 against 0.493 at 2e-4, so the grid stops
+  at 4e-4 and the rate is frozen after the 7B Bengali half by the rule in the E12 doc.
+- *Top-ups:* 3B Telugu had finished its first stage (55 of 446 questions newly covered at 16
+  samples, a 2% yield per sample) and was on the second; Swahili and Bengali follow, then the 7B
+  Bengali read pilot, then the 7B top-ups.
+
 ## E11 is the live campaign; its state lives in `E11_status.md` (2026-11-16)
 
 Since 2026-11-11 the live work is E11, weight-space programming: a Claude agent edits Qwen2.5's
