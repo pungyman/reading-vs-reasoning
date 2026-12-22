@@ -124,7 +124,7 @@ the same cells under the native prompt, the best hand-written prompt and the Eng
 | Swahili | 0.140 / 0.085 | 0.231 / 0.144 | 0.860 / 0.815 | 0.908 / 0.828 |
 
 The dataset's own translation noise is small beside the gap. Given a competent reading of the
-same Bengali, Telugu or Swahili text, the model scores 0.76 to 0.86, within two to seven points
+same Bengali, Telugu or Swahili text, the model scores 0.76 to 0.86, within one to eight points
 of what it scores on the English originals, while the native prompt leaves it at 0.09 to 0.49 and
 the best prompt recovers a fraction of the difference. For Telugu and Swahili that is a gap of
 about seventy points that is neither the benchmark's fault nor the model's arithmetic: it is
