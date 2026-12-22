@@ -85,8 +85,13 @@ translation ceiling (`data/e11/backtranslated/`, git-ignored like the rest of `d
 to the box by `scp`).
 
 **2026-12-22, 11:00 UTC: it came back, not rebooted (`uptime -s` 2026-12-06), and dropped again ten
-minutes later.** So the outages are the link in front of the box after all, and everything of
-ours ran through this one. What is known from those ten minutes:
+minutes later.** The cause is on our side, not the box's (user, 2026-12-22): **the box cannot be
+reached from the office network, only from elsewhere, e.g. the phone hotspot.** Every "outage"
+recorded above (12-20/21, 12-21/22) was the Mac sitting on the office network; the box was up and
+our jobs ran throughout, and the port-22 answer read above as "the gateway" was more likely the
+office firewall. So an unreachable box means "ask the user to switch network", not "wait for the
+admin", and anything that must happen at a set time on the box has to be scheduled on the box
+(chain scripts, queue holds), never driven from the Mac. What is known from those ten minutes:
 
 - Chains A and B2 and the gate recheck all finished (`e12_gpu3_chain.log`); the results are in the
   E12 doc: coverage after the top-up for all six cells, the 7B prompt grid, the recheck.
