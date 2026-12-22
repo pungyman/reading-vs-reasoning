@@ -112,6 +112,15 @@ admin", and anything that must happen at a set time on the box has to be schedul
 - Box checkout is at `8510da8` plus the gate change if the pull went through (verify); the
   back-translations were copied and their checksums matched.
 
+**2026-12-22, 12:30 UTC, from home.** The hold `e12-7b-block-ext` is confirmed in the queue
+(running, GPU 3, pid 1208739), so the 7B block will have the card when `3b-sw-N-b50-opus-s0`
+ends, around 19:00 UTC; look for `7B-BLOCK DONE` in the chain log. The box checkout is at the
+gate change (`4ec13bc`) or later. Read and recorded since the list above: the first Swahili run
+(held-out 0.140 -> 0.452, row added to the Notion table, audit pending) and the prompt-grid paired
+tests (E12 doc). Next when the 7B block has run: freeze the learning rate by the rule in the E12
+doc, then the write half of the pilot; the `oracle_en` translation-ceiling runs and the remaining
+3B work fit beside an agent run (17 GB free on GPU 3 while one is running) and need scheduling.
+
 ## E11 is the live campaign; its state lives in `E11_status.md` (2026-11-16)
 
 Since 2026-11-11 the live work is E11, weight-space programming: a Claude agent edits Qwen2.5's

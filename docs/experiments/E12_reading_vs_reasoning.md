@@ -38,6 +38,22 @@ up). To add: the same eight-run grid for Swahili, for uniformity. The Fable 5.2 
 the few that finished go in an appendix. Every run quoted is audited first
 (`scripts/e11_audit_run.py` plus a human decision). New agent runs use the user's own premium seat.
 
+**First Swahili run (2026-12-22, `3b-sw-R-b50-opus-s0`, scored, not audited).** Held-out Swahili
+accuracy 0.140 -> 0.452 (261 pairs gained, 27 lost; +31.2 points, SE 2.7 clustered by problem),
+MGSM Swahili 0.085 -> 0.240, native accuracy to zero on both: the edited model answers in English,
+as every R-target run before it. Two things set it apart. The gain is about three times the best
+hand-written prompt's on the same items and seeds (translate-then-solve: 0.231 held-out, 0.144
+MGSM; the paired test of edit against prompt is not run yet). And by the agent's own account the
+edit is not only a switch to English: about 634 dead MLP neurons at layers 7 and 9 are rewired as
+detectors for Swahili number, fraction, unit and relation words that write the shift to the
+English word, and two layer-15 neurons steer to English on Swahili tokens; on its practice panel
+steering alone gave 11.7%, the implants alone 19.9%, both 29.9% (unedited 9.2%). If the audit and
+a locus test bear that out, it is the clearest case so far of an edit that repairs reading rather
+than relocating the answer. The side effect is wide: on MGSM the other languages keep or gain
+accuracy but lose the answer language (native accuracy 0% in Thai and Telugu, 4-10% in German,
+French, Russian, 16-20% in Japanese and Spanish; Chinese and English untouched), while GSM8K,
+MMLU-en and IFEval do not move. The other seven Swahili runs follow one at a time on GPU 3.
+
 **Known caveat on the locus test.** The vLLM prefix-cache trick caches whole 16-token blocks, so
 the last 1–16 prompt tokens (the chat template's closing tokens and at most the question's last
 few) run under the *answer* weights. "Reading only" is therefore slightly understated and "writing
@@ -110,13 +126,7 @@ the same problems for Bengali, Swahili and MGSM; Telugu's held-out set is a diff
 | Telugu | 0.108 / 0.097 | 0.089 / 0.065 | 0.132 / 0.101 | 0.189 / 0.188 | 0.177 / 0.149 | 0.248 / 0.199 |
 | Swahili | 0.140 / 0.085 | 0.103 / 0.056 | 0.153 / 0.097 | 0.188 / 0.112 | 0.189 / 0.109 | 0.231 / 0.144 |
 
-Three things to read off it, none of them tested for significance yet: the test is written
-(`scripts/e12_prompt_tests.py`, each prompt against the frozen native prompt on the same problems
-and seeds, counted per (problem, seed) and, conservatively, one vote per problem, with a Holm
-correction) but the December shards are on the box, which was unreachable when it was written. On
-the November Bengali shards that are on the Mac it gives, per problem, 104 up / 37 down for
-`exemplars_en` and 97 / 37 for `instruct_en` on held-out (p below 1e-6 each) and no difference
-between the two (49 / 56, p 0.56). The order of the prompts is the same in all three languages:
+Three things to read off it; the paired tests are in the section after the 7B table. The order of the prompts is the same in all three languages:
 translate-then-solve is best, the two English-reasoning prompts sit together below it, the glossary
 is within two and a half points of the native prompt, and removing the worked examples costs two
 to seven.
@@ -133,15 +143,13 @@ average 1,055 tokens and 9–11% hit the cap, so a little of its deficit is leng
 error; the English-prompt rows are under 1.2%.
 
 **Hand-written prompts on 7B, measured (2026-12-21).** Same prompts, same sets and seeds, unedited
-Qwen2.5-7B, held-out / MGSM. The native column is the frozen reference and is not copied here yet
-(it and the paired tests are read on the box, with `e12_prompt_tests.py`), so only the order among
-the prompts is read below.
+Qwen2.5-7B, held-out / MGSM. The native column is the frozen reference.
 
-| 7B | `zero_shot` | `glossary` | `instruct_en` | `exemplars_en` | `translate_en` |
-|---|---|---|---|---|---|
-| Bengali | 0.719 / 0.613 | 0.753 / 0.675 | 0.785 / 0.707 | 0.689 / 0.621 | 0.804 / 0.731 |
-| Telugu | 0.320 / 0.313 | 0.340 / 0.341 | 0.379 / 0.381 | 0.304 / 0.325 | 0.412 / 0.437 |
-| Swahili | 0.253 / 0.148 | 0.297 / 0.197 | 0.371 / 0.207 | 0.232 / 0.147 | 0.412 / 0.265 |
+| 7B | `native` | `zero_shot` | `glossary` | `instruct_en` | `exemplars_en` | `translate_en` |
+|---|---|---|---|---|---|---|
+| Bengali | 0.733 / 0.647 | 0.719 / 0.613 | 0.753 / 0.675 | 0.785 / 0.707 | 0.689 / 0.621 | 0.804 / 0.731 |
+| Telugu | 0.333 / 0.324 | 0.320 / 0.313 | 0.340 / 0.341 | 0.379 / 0.381 | 0.304 / 0.325 | 0.412 / 0.437 |
+| Swahili | 0.315 / 0.185 | 0.253 / 0.148 | 0.297 / 0.197 | 0.371 / 0.207 | 0.232 / 0.147 | 0.412 / 0.265 |
 
 Translate-then-solve is again the best prompt in every language, and the one-line English
 instruction is next. What differs from 3B is `exemplars_en`: there it matched `instruct_en`, here
@@ -153,6 +161,38 @@ the examples' and gets the benefit only when told in words. The two instructed-E
 answer in the language on under 1% of problems. Swahili on MGSM stays low under every prompt
 (0.265 at best against 0.412 on held-out), a gap between the two Swahili sets that the
 translation ceiling should help explain.
+
+**Paired tests for both tables (2026-12-22).** `scripts/e12_prompt_tests.py` pairs each prompt
+with the frozen native prompt on the same problems and eval seeds, and a few prompts with each
+other (output in `results/E12/prompt_tests/` on the box). The figures below are its conservative
+test: one vote per problem (its count of correct seeds under each prompt), exact sign test,
+twelve cells (two models, three languages, two sets). The Holm correction runs over all 220
+comparisons the script prints, native-accuracy rows included, so it is harsh.
+
+- *Translate-then-solve beats the native prompt everywhere*: all twelve cells at p below 0.001
+  uncorrected, eight of them below 0.05 after Holm and the other four between 0.05 and 0.13 (both
+  3B Swahili sets, 7B Telugu held-out, 7B Swahili MGSM). This is the one prompt effect that is
+  safe to state for every cell.
+- *The one-line English instruction helps, less reliably*: below 0.05 uncorrected in ten of
+  twelve cells (not on Swahili MGSM, either model), after Holm only in 3B Bengali and 3B Telugu
+  MGSM.
+- *English worked examples help 3B and not 7B*: on 3B, p below 0.001 in the four Bengali and
+  Telugu cells and nothing for Swahili (0.10, 0.22); on 7B never above the native prompt, and
+  nominally below it on held-out Bengali (-0.044, p 0.03) and Swahili (-0.083, p 0.007). Against
+  the instruction, the two are indistinguishable on 3B (five of six cells), while on 7B the
+  instruction is ahead in all six (p at most 0.02, three surviving Holm). The model-size
+  difference in the paragraph above is therefore real.
+- *The glossary does nothing measurable*: no cell differs from the native prompt (smallest p
+  0.11). The only N-preserving prompt is a null.
+- *Two readings above are directions, not results.* Dropping the worked examples lowers accuracy
+  in all twelve cells (1 to 7 points) but reaches p below 0.05 in four and survives correction in
+  none. Translate-then-solve is ahead of the plain instruction in all twelve (1 to 6 points),
+  below 0.05 in six, surviving correction in none. Twelve of twelve in one direction is itself
+  unlikely by chance, but the cells share problems and a model family, so it is not twelve
+  independent trials; "translate first is at least as good" is the claim to make.
+
+The native-prompt shards, where the grid has them (3B Bengali), reproduce the frozen reference
+exactly (0 pairs gained, 0 lost), so the grid and the reference are the same measurement.
 
 ## Method 3 — LoRA with read and write adapters (PAD, redesigned)
 
