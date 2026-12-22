@@ -112,6 +112,51 @@ unit comes out as "feet" either way — so the back-translation repairs a little
 silently, which again makes the ceiling an upper bound on what a perfect reader of the source
 could reach.
 
+**Translation ceiling, 3B, measured (2026-12-22).** Unedited Qwen2.5-3B on the back-translated
+questions with English worked examples (`oracle_en`), held-out / MGSM, three eval seeds, beside
+the same cells under the native prompt, the best hand-written prompt and the English originals
+(held-out Telugu is a different 250 problems, so it has no original to pair with).
+
+| 3B | native | `translate_en` | `oracle_en` | English originals |
+|---|---|---|---|---|
+| Bengali | 0.485 / 0.339 | 0.680 / 0.559 | 0.833 / 0.811 | 0.908 / 0.828 |
+| Telugu | 0.108 / 0.097 | 0.248 / 0.199 | 0.823 / 0.760 | – / 0.828 |
+| Swahili | 0.140 / 0.085 | 0.231 / 0.144 | 0.860 / 0.815 | 0.908 / 0.828 |
+
+The dataset's own translation noise is small beside the gap. Given a competent reading of the
+same Bengali, Telugu or Swahili text, the model scores 0.76 to 0.86, within two to seven points
+of what it scores on the English originals, while the native prompt leaves it at 0.09 to 0.49 and
+the best prompt recovers a fraction of the difference. For Telugu and Swahili that is a gap of
+about seventy points that is neither the benchmark's fault nor the model's arithmetic: it is
+reading. It also places the first Swahili agent edit (0.452 / 0.240): about four tenths of the
+way from the native prompt to the ceiling on held-out, a fifth on MGSM.
+
+The translators' flags predicted where the ceiling's own losses fall, as hoped. Accuracy under
+`oracle_en` on the flagged questions against the rest, with the English originals of the same two
+groups as the control for the flagged questions simply being harder:
+
+| 3B, `oracle_en` | flagged (n) | not flagged (n) | originals: flagged | originals: not flagged |
+|---|---|---|---|---|
+| held-out Bengali | 0.636 (66) | 0.904 (184) | 0.899 | 0.911 |
+| held-out Telugu | 0.507 (23) | 0.855 (227) | – | – |
+| held-out Swahili | 0.594 (32) | 0.899 (218) | 0.917 | 0.907 |
+| MGSM Bengali | 0.400 (20) | 0.846 (230) | 0.717 | 0.838 |
+| MGSM Telugu | 0.404 (38) | 0.824 (212) | 0.772 | 0.838 |
+| MGSM Swahili | 0.597 (24) | 0.838 (226) | 0.806 | 0.830 |
+
+On the questions no translator flagged, the back-translation gives back the English score to
+within a point or two in every cell that can be compared (0.904 against 0.911, 0.899 against
+0.907, and 0.846, 0.824, 0.838 against 0.838, 0.838, 0.830 on MGSM). On the flagged ones it loses
+twenty to forty points, and in the held-out sets those questions were no harder in English. So
+the translation damage is real, it sits in the 8 to 26% of questions the translators named, and
+it accounts for nearly all of the distance between the ceiling and the English originals (held-out
+Bengali: 66 questions losing 26 points each is 6.9 of the 7.5 points). Two cautions. On MGSM the
+flagged questions are also somewhat harder in English (5 to 12 points), so a part of their loss
+is difficulty and not damage. And agreement with the originals on unflagged questions is also
+what a translator reciting from memory would produce; the flagged questions are the evidence
+against that, since there the back-translations carry the damage through. 7B follows the 7B block
+on the empty card.
+
 **Hand-written prompts on 3B, measured (2026-12-19).** Unedited Qwen2.5-3B, accuracy in any answer
 language, held-out / MGSM, each the mean of three eval seeds over 250 problems. The `native` column
 is the frozen reference (`frozen-vllm`), the others are under
