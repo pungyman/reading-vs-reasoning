@@ -161,6 +161,31 @@ wait, writes `e12_7b_block2.pid`) waits on the running agent run and holds GPU 3
 shards after the block. If the card is taken again the block stamps "second try ... nothing run"
 in the chain log and exits; then the fix is to ask who is using GPU 3, not to wait longer.
 
+**12-23: gate passed, then our jobs were stopped, then the box was rebooted; runs are PAUSED at
+the user's request.** In order (UTC): 03:44 `7b-sw-R-b50-opus-s0` finished (declared, unscored).
+04:00 the 7B gate passed and 04:50 the 7B Bengali read pilot was scored (E12 doc; learning rate
+frozen at 4e-4). 04:50 the scoring of `3b-sw-N-b50-opus-s0` restarted. **05:32 that scoring job
+exited 143 (SIGTERM) and the queue server stopped at the same minute**; nobody on our side sent
+that. `last` shows an interactive login to the shared `sadia` account from 103.21.124.79 at
+05:27 to 05:55, the tmux that held the `praxis` jobs ended at 05:34, and from 05:35 three
+`/home/sadia/Ours` training programs (`train_HypGCD`, `train_HypSimGCD`, `train_HypSelEx`) and a
+`src.case_study1_confirm` were on GPU 3 (`logs/e11/gpu3_who.log`, a once-a-minute record started
+02:39). The bash logger survived, the Python processes did not, so the likeliest reading is that
+whoever logged in cleared the account's Python jobs to free cards; it is a reading, not a
+record. The 12-22 18:05 episode is therefore also more likely a shared-account user than
+`amartya`, who has no login in `last`. 09:08 the admin (`ubuntu`) rebooted the box into a new
+kernel; it came back 09:14 with all four cards empty and **GPU 0 reporting two remapped rows,
+none pending, no volatile errors**, so its fault looks cleared (not yet exercised).
+State left on the box: no process of ours is running. `queue.json` was tidied by hand with the
+server down (copy in `queue.before-restart-1223.json`): the three stale holds closed, the
+killed scoring job back to pending. Pending in the queue: scoring of `3b-sw-N-b50` (resumes from
+its shards) and `7b-sw-R-b50`, then five Swahili runs; `queue.max_runs` is 3 and
+`claude-config` still points at the user's login. **The user said "pause our runs for a while"
+(12-23 ~13:45): do not start the queue server or any GPU job until they say so.** To resume:
+`source env.sh`, start the server as the script's docstring says (consider `E11_QUEUE_GPUS` to
+leave a card for the other users), restart `e12_gpu3_who.sh`, and run the unadapted 7B Bengali
+check-set score before any 7B adapter result is read.
+
 ## E11 is the live campaign; its state lives in `E11_status.md` (2026-11-16)
 
 Since 2026-11-11 the live work is E11, weight-space programming: a Claude agent edits Qwen2.5's

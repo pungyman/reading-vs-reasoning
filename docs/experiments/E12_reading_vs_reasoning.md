@@ -629,6 +629,48 @@ last-six mean summed over the two pilot cells; if the top two are within 0.02 of
 take the lower one, since it is the safer choice for the cells that were not piloted (other
 languages, write adapters). On 3B Telugu alone that rule gives 2e-4.
 
+**7B gate passed (2026-12-23 04:00 UTC), so 7B adapters can be scored.** The eager reference ran
+on an empty card at the second attempt. HF bf16 against HF bf16-eager, the rounding floor at this
+precision: base 0.0387, read 0.0544, write 0.0456, both 0.0650, probes 0.0459 / 0.0516 / 0.1090 /
+0.1194. vLLM against HF bf16: 0.0046, 0.0069, 0.0064, 0.0080 and 0.0097 / 0.0122 / 0.0429 /
+0.0583. Every arm is inside 0.7 x its floor, including the two probe positions that failed the
+fixed 0.02 bound (0.0429 against 0.076, 0.0583 against 0.084), and the paired count already put
+the probe on the right token at all four positions. The verdict that was fixed in advance
+(0.7 x the eager floor, probes on the ratio or the paired count) is PASS. The ratio rule alone
+still fails at three probe positions on 7B, as it did before the floor was known: at this
+model size a one-token shift of the probe moves the output by less than three times the
+rounding noise, which is why the paired count was added.
+
+**7B Bengali read pilot, scored on the check set (three eval seeds, 384 answers per cell).**
+
+| update | lr 1e-4 | lr 2e-4 | lr 4e-4 |
+|---|---|---|---|
+| 36 | **0.711** | 0.656 | 0.656 |
+| 73 | 0.706 | 0.640 | 0.578 |
+| 109 | 0.682 | 0.680 | 0.672 |
+| 146 | 0.708 | **0.688** | 0.672 |
+| 182 | 0.669 | 0.659 | 0.674 |
+| 219 | 0.653 | 0.669 | 0.685 |
+| 256 | 0.659 | 0.675 | **0.735** |
+| 292 | 0.674 | 0.669 | 0.653 |
+| 328 | 0.669 | 0.669 | 0.669 |
+| 365 | 0.672 | 0.667 | 0.659 |
+
+Nothing here separates the rates: last-six means are 0.666, 0.668 and 0.679, a spread of one
+point where a 384-answer mean has a standard error near 0.024, and no curve rises with training
+(1e-4 is best at its first checkpoint). All answers are in English. The unadapted 7B score on
+this check set was not in the scoring job, so whether the read adapter helps 7B Bengali at all is
+not yet known; the frozen model's 0.733 on held-out Bengali and the translation ceiling above
+(0.791, already reached by a prompt) both say there is little for it to gain. That base score is
+the first thing to run when the card is ours again.
+
+**Learning rate frozen at 4e-4, by the rule, narrowly.** Last-six means summed over the two pilot
+cells: 4e-4 1.183 (0.5035 + 0.6793), 2e-4 1.161 (0.4931 + 0.6680), 1e-4 1.107. The top two differ
+by 0.0217, just outside the 0.02 band that would have selected the lower rate. The rule was fixed
+before the 7B numbers existed, so it stands and every cell trains at 4e-4; the margin is recorded
+because it is 0.002, and because 4e-4 is also the rate whose check loss overfits hardest, which
+is one more reason checkpoints are selected on check accuracy and not on loss.
+
 ## Combinations
 
 Best prompt with the agent's edit, and best prompt with the read adapter, to test whether the
