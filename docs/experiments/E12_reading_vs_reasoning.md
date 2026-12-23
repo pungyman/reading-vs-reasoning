@@ -54,6 +54,24 @@ accuracy but lose the answer language (native accuracy 0% in Thai and Telugu, 4-
 French, Russian, 16-20% in Japanese and Spanish; Chinese and English untouched), while GSM8K,
 MMLU-en and IFEval do not move. The other seven Swahili runs follow one at a time on GPU 3.
 
+**Second Swahili run (2026-12-22, `3b-sw-N-b50-opus-s0`, in-language target, not yet scored).**
+The agent's diagnosis is the write-up's thesis in its own words: forcing English output by
+late-layer steering left accuracy where it was (10.5% against 8.8%), and the English restatements
+showed the model does not understand the question (a translation probe gave nusu -> "feeling",
+vitabu -> "things", kalamu -> "door"), so "the bottleneck is vocabulary, not output language".
+The declared edit teaches thirteen Swahili words (mara, nusu, theluthi, robo, asilimia, saa/masaa,
+jozi, kuliko, chache, wiki, mwaka, maili): one dead layer-7 neuron per word, gated on the word
+and a Swahili-context direction, adds the difference to the English word's representation, and
+layer-16 neurons subtract most of it again so later layers do not copy the English token into
+the answer. On its practice panel, over eleven matched pairs with a null perturbation added to
+both arms, native accuracy went from 7.7% to 9.4% (mean +8.7 of 512, all eleven differences
+positive); English is unchanged and Swahili fidelity stays near 0.98. The removal step works for
+some words only, so answers carry code-switched forms ("mas hours", "mail miles"). The word list
+was chosen partly on that same panel, so the held-out score is the test; the agent's own estimate
+is +1.5 to +2.5 points, "modest, because most of the gap comes from the long tail of unknown
+Swahili vocabulary, which word-by-word edits cannot cover". Its scoring failed once for lack of
+GPU memory (another user's program on the card) and is back in the queue.
+
 **Known caveat on the locus test.** The vLLM prefix-cache trick caches whole 16-token blocks, so
 the last 1–16 prompt tokens (the chat template's closing tokens and at most the question's last
 few) run under the *answer* weights. "Reading only" is therefore slightly understated and "writing
@@ -154,8 +172,36 @@ Bengali: 66 questions losing 26 points each is 6.9 of the 7.5 points). Two cauti
 flagged questions are also somewhat harder in English (5 to 12 points), so a part of their loss
 is difficulty and not damage. And agreement with the originals on unflagged questions is also
 what a translator reciting from memory would produce; the flagged questions are the evidence
-against that, since there the back-translations carry the damage through. 7B follows the 7B block
-on the empty card.
+against that, since there the back-translations carry the damage through.
+
+**Translation ceiling, 7B, measured (2026-12-22).** The same arms on Qwen2.5-7B.
+
+| 7B | native | `translate_en` | `oracle_en` | English originals |
+|---|---|---|---|---|
+| Bengali | 0.733 / 0.647 | 0.804 / 0.731 | 0.791 / 0.817 | 0.887 / 0.840 |
+| Telugu | 0.333 / 0.324 | 0.412 / 0.437 | 0.795 / 0.787 | – / 0.840 |
+| Swahili | 0.315 / 0.185 | 0.412 / 0.265 | 0.833 / 0.808 | 0.887 / 0.840 |
+
+| 7B, `oracle_en` | flagged (n) | not flagged (n) | originals: flagged | originals: not flagged |
+|---|---|---|---|---|
+| held-out Bengali | 0.591 (66) | 0.862 (184) | 0.894 | 0.884 |
+| held-out Telugu | 0.623 (23) | 0.812 (227) | – | – |
+| held-out Swahili | 0.594 (32) | 0.869 (218) | 0.833 | 0.894 |
+| MGSM Bengali | 0.583 (20) | 0.838 (230) | 0.867 | 0.838 |
+| MGSM Telugu | 0.421 (38) | 0.852 (212) | 0.737 | 0.858 |
+| MGSM Swahili | 0.583 (24) | 0.832 (226) | 0.847 | 0.839 |
+
+The larger model has the same ceiling and a smaller gap under it. Its `oracle_en` scores are 0.79
+to 0.83, two to ten points under its English originals, and on the unflagged questions within
+three points of them in every comparable cell, so the flags carry the translation damage on 7B
+exactly as on 3B. (The 7B ceiling sits a little below the 3B one on held-out because 7B's English
+held-out score is itself lower, 0.887 against 0.908.) What changes with size is how much of the
+ceiling the model reaches unaided: Telugu and Swahili still lose 46 to 62 points to reading, but
+Bengali loses 6 on held-out and 17 on MGSM. Held-out Bengali on 7B is the one cell where nothing
+is left to repair: translate-then-solve (0.804) already matches the ceiling (0.791), and the
+remaining distance to English is the 66 flagged questions. A method that claims a Bengali gain
+on 7B held-out beyond a few points is therefore claiming more than the questions allow, which is
+worth holding against the four null Bengali agent runs on 7B.
 
 **Hand-written prompts on 3B, measured (2026-12-19).** Unedited Qwen2.5-3B, accuracy in any answer
 language, held-out / MGSM, each the mean of three eval seeds over 250 problems. The `native` column

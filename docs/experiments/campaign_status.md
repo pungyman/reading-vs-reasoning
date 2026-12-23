@@ -145,6 +145,22 @@ file beside it and stamping the chain log:
   chain log, then this script writes 3; it must never be above 1 while runs are on a standard
   seat. With GPU 0 faulted and GPUs 1 and 2 held by the other user's jobs it changes nothing yet.
 
+**Night of 12-22 to 12-23, what ran and what did not.** `3b-sw-N-b50-opus-s0` ended at 18:04 UTC
+(50 of 50 passes). The seat swap and the cap of three both took effect at 18:05, so
+`7b-sw-R-b50-opus-s0` (started 18:54, 39 passes used by 02:30) is the first run on the user's
+seat. The 7B `oracle_en` runs finished at 18:35 (results in the E12 doc). Two things failed, for
+one reason: **GPU 3 was not ours alone after 18:05**. Another user (`amartya`) logged in at
+18:05:36 and about 21 GB of GPU 3 was in use by a program that is not ours until some time after
+18:54 (the scoring job saw 23.1 of 44.4 GiB free at 18:54; nothing of theirs is on the card now).
+The queue's holds only keep *our* queue off a card. So (a) `e12_7b_block.sh` waited its fifteen
+minutes for 40 GB free and gave up: **the 7B gate is still unmeasured and no 7B adapter is
+scored**; (b) the scoring of `3b-sw-N-b50-opus-s0` did its MMLU shards and then died starting
+vLLM at 0.85 of the card. Rescheduled 12-23 02:45: `e12_7b_block2.sh` (same steps, a 45-minute
+wait, writes `e12_7b_block2.pid`) waits on the running agent run and holds GPU 3 as
+`e12-7b-block2-ext`; the failed scoring job was reset to pending and resumes from its finished
+shards after the block. If the card is taken again the block stamps "second try ... nothing run"
+in the chain log and exits; then the fix is to ask who is using GPU 3, not to wait longer.
+
 ## E11 is the live campaign; its state lives in `E11_status.md` (2026-11-16)
 
 Since 2026-11-11 the live work is E11, weight-space programming: a Claude agent edits Qwen2.5's
